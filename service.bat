@@ -50,6 +50,16 @@ if "%1"=="admin" (
     exit
 )
 
+:: Auto-update: if the flag exists but the scheduled task is missing (e.g. an
+:: older install), register it once per launch. Best effort, no error handling.
+if exist "%~dp0utils\check_updates.enabled" (
+    schtasks /Query /TN "Tropa Auto-Update" >nul 2>&1
+    if errorlevel 1 (
+        echo Auto-update flag is set but the scheduled task is missing, registering it...
+        powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0utils\tropa-autoupdate.ps1" -Action install-task -Quiet
+    )
+)
+
 
 :: MENU ================================
 setlocal EnableDelayedExpansion
@@ -371,43 +381,21 @@ goto menu
 :: CHECK UPDATES =======================
 :service_check_updates
 chcp 437 > nul
-cls
 
-:: Set current version and URLs
-set "GITHUB_VERSION_URL=https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/.service/version.txt"
-set "GITHUB_RELEASE_URL=https://github.com/Flowseal/zapret-discord-youtube/releases/tag/"
-set "GITHUB_DOWNLOAD_URL=https://github.com/Flowseal/zapret-discord-youtube/releases/latest"
-
-:: Get the latest version from GitHub
-for /f "delims=" %%A in ('powershell -NoProfile -Command "(Invoke-WebRequest -Uri \"%GITHUB_VERSION_URL%\" -Headers @{\"Cache-Control\"=\"no-cache\"} -UseBasicParsing -TimeoutSec 5).Content.Trim()" 2^>nul') do set "GITHUB_VERSION=%%A"
-
-:: Error handling
-if not defined GITHUB_VERSION (
-    echo Warning: failed to fetch the latest version. This warning does not affect the operation of zapret
-    timeout /T 9
-    if "%1"=="soft" exit 
-    goto menu
+:: Soft mode (background check from strategy scripts): only query the updater.
+:: No install, no browser, no menu interaction.
+if "%~1"=="soft" (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0utils\tropa-autoupdate.ps1" -Action check -Quiet
+    exit /b
 )
 
-:: Version comparison
-if "%LOCAL_VERSION%"=="%GITHUB_VERSION%" (
-    echo Latest version installed: %LOCAL_VERSION%
-    
-    if "%1"=="soft" exit 
-    pause
-    goto menu
-) 
-
-echo New version available: %GITHUB_VERSION%
-echo Release page: %GITHUB_RELEASE_URL%%GITHUB_VERSION%
-
-echo Opening the download page...
-start "" "%GITHUB_DOWNLOAD_URL%"
-
-
-if "%1"=="soft" exit 
-pause
-goto menu
+:: Menu option 10: manual install in a separate window. This batch exits right
+:: away so the updater can replace service.bat while it is not locked.
+cls
+echo Checking for Tropa updates in a separate window...
+echo The result is written to %ProgramData%\Tropa\autoupdate.log
+start "Tropa Update" powershell -NoExit -NoProfile -ExecutionPolicy Bypass -File "%~dp0utils\tropa-autoupdate.ps1" -Action install
+exit /b
 
 
 
@@ -906,11 +894,12 @@ exit /b
 chcp 437 > nul
 
 set "checkUpdatesFlag=%~dp0utils\check_updates.enabled"
+set "CheckUpdatesStatus=disabled"
 
 if exist "%checkUpdatesFlag%" (
-    set "CheckUpdatesStatus=enabled"
-) else (
-    set "CheckUpdatesStatus=disabled"
+    set "CheckUpdatesStatus=enabled (task missing)"
+    schtasks /Query /TN "Tropa Auto-Update" >nul 2>&1
+    if !errorlevel!==0 set "CheckUpdatesStatus=enabled"
 )
 exit /b
 
@@ -920,11 +909,24 @@ chcp 437 > nul
 cls
 
 if not exist "%checkUpdatesFlag%" (
-    echo Enabling check updates...
+    echo Enabling auto-update...
     echo ENABLED > "%checkUpdatesFlag%"
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0utils\tropa-autoupdate.ps1" -Action install-task -Quiet
+    if errorlevel 1 (
+        del /f /q "%checkUpdatesFlag%" >nul 2>&1
+        echo.
+        call :PrintRed "Failed to register the Tropa Auto-Update scheduled task."
+        call :PrintYellow "Run service.bat as administrator and try again."
+    ) else (
+        echo.
+        call :PrintGreen "Auto-update enabled: task Tropa Auto-Update runs at startup (+2 min)."
+    )
 ) else (
-    echo Disabling check updates...
+    echo Disabling auto-update...
     del /f /q "%checkUpdatesFlag%"
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0utils\tropa-autoupdate.ps1" -Action remove-task -Quiet
+    echo.
+    call :PrintGreen "Auto-update disabled: flag removed and scheduled task unregistered."
 )
 
 pause

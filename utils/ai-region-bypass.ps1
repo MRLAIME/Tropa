@@ -17,7 +17,20 @@
         every app and browser, but the relay IP is fixed.
 
     Tested with Windows PowerShell 5.1. Requires administrator rights.
+
+    Non-interactive actions (used by utils/tropa-autoupdate.ps1 and service.bat):
+      -Action status   print the current state key (no admin required)
+      -Action disable  remove the active bypass (admin required)
+      -Action apply -Key <provider>  reapply a variant (admin required)
+      -Action menu     the interactive menu below (default)
 #>
+
+param(
+  [ValidateSet('menu','status','apply','disable')]
+  [string]$Action = 'menu',
+  [string]$Key,
+  [switch]$Quiet
+)
 
 $ErrorActionPreference = 'Stop'
 
@@ -505,17 +518,20 @@ function Invoke-Apply {
                 Write-Host '  sign-in/session hosts, otherwise Google may keep answering 1060.'
             }
             Write-Host '  Account-level limits (402 / ineligible / quota / account country) are not fixed by this.'
+            return $true
         } else {
             Write-Red "Validation failed: $($result.Message)"
             [void](Clear-AiRegion)
             Write-StateKey -Key 'disabled'
             Write-Yellow 'Changes were reverted. Try another variant (another provider or a Hosts variant).'
+            return $false
         }
     } catch {
         Write-Red "Failed to apply $($p.Label): $($_.Exception.Message)"
         try { [void](Clear-AiRegion) } catch { }
         try { Write-StateKey -Key 'disabled' } catch { }
         Write-Yellow 'Changes were reverted. Try another variant.'
+        return $false
     }
 }
 
@@ -530,8 +546,10 @@ function Invoke-Disable {
             Write-Yellow 'No active AI region bypass artifacts were found. State is set to disabled.'
         }
         Write-Host '  Restart the browser to clear cached connections.'
+        return $true
     } catch {
         Write-Red "Failed to disable: $($_.Exception.Message)"
+        return $false
     }
 }
 
@@ -689,17 +707,56 @@ function Start-Main {
         Show-Menu
         $choice = Read-Host '  Select option (0-7)'
         switch ($choice) {
-            '1' { Invoke-Apply -Key 'nrpt-pereval';     Wait-Key }
-            '2' { Invoke-Apply -Key 'nrpt-magicdns';    Wait-Key }
-            '3' { Invoke-Apply -Key 'hosts-pereval';    Wait-Key }
-            '4' { Invoke-Apply -Key 'hosts-magicdns-se'; Wait-Key }
-            '5' { Invoke-Apply -Key 'hosts-magicdns-fi'; Wait-Key }
+            '1' { [void](Invoke-Apply -Key 'nrpt-pereval');     Wait-Key }
+            '2' { [void](Invoke-Apply -Key 'nrpt-magicdns');    Wait-Key }
+            '3' { [void](Invoke-Apply -Key 'hosts-pereval');    Wait-Key }
+            '4' { [void](Invoke-Apply -Key 'hosts-magicdns-se'); Wait-Key }
+            '5' { [void](Invoke-Apply -Key 'hosts-magicdns-fi'); Wait-Key }
             '6' { Show-Diagnostics; Wait-Key }
-            '7' { Invoke-Disable; Wait-Key }
+            '7' { [void](Invoke-Disable); Wait-Key }
             '0' { return }
             default { }
         }
     }
 }
 
-Start-Main
+# ---------------------------------------------------------------------------
+# Non-interactive entry point (used by the auto-updater and service.bat)
+# ---------------------------------------------------------------------------
+
+switch ($Action) {
+    'status' {
+        $line = 'disabled'
+        if (Test-Path -LiteralPath $StateFile) {
+            $first = Get-Content -LiteralPath $StateFile -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($null -ne $first) { $line = [string]$first }
+        }
+        Write-Host $line.Trim()
+        exit 0
+    }
+    'disable' {
+        if (-not (Test-Admin)) {
+            Write-Host '[ERROR] Administrator rights are required.' -ForegroundColor Red
+            exit 1
+        }
+        if (Invoke-Disable) { exit 0 }
+        exit 1
+    }
+    'apply' {
+        if (-not (Test-Admin)) {
+            Write-Host '[ERROR] Administrator rights are required.' -ForegroundColor Red
+            exit 1
+        }
+        if ([string]::IsNullOrWhiteSpace($Key) -or (-not $Providers.Contains($Key))) {
+            Write-Host "[ERROR] Unknown AI region key: $Key" -ForegroundColor Red
+            Write-Host '        Valid keys: ' -NoNewline
+            Write-Host (($Providers.Keys) -join ', ') -ForegroundColor Yellow
+            exit 2
+        }
+        if (Invoke-Apply -Key $Key) { exit 0 }
+        exit 1
+    }
+    default {
+        Start-Main
+    }
+}
