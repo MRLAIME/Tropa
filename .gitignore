@@ -1,0 +1,12 @@
+# Local runtime state and machine-specific backups
+.opencode/
+utils/ai-region.state
+utils/ai-region.hosts.backup
+utils/test results/
+*.log
+*.zip
+
+# OS / editor artifacts
+Thumbs.db
+desktop.ini
+.DS_Store

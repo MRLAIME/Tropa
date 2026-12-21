@@ -1,0 +1,926 @@
+====================================================================================================
+general (ALT).bat
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,fakedsplit'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fakedsplit-pattern: ref=None -> '0x00'
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,fakedsplit'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fakedsplit-pattern: ref=None -> '0x00'
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,fakedsplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_www_google_com.bin']
+    fakedsplit-pattern: ref=None -> '0x00'
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,fakedsplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_www_google_com.bin']
+    fakedsplit-pattern: ref=None -> '0x00'
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 7:
+    cutoff: ref='n3' -> 'n4'
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,fakedsplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_www_google_com.bin']
+    fake-unknown: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_www_google_com.bin']
+    fakedsplit-pattern: ref=None -> '0x00'
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 8:
+    cutoff: ref='n2' -> 'n3'
+====================================================================================================
+general (ALT10).bat
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fake-tls-mod: ref=None -> 'none'
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_4pda_to.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_4pda_to.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 7:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_4pda_to.bin']
+    fake-unknown: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_4pda_to.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+====================================================================================================
+general (ALT11).bat
+  seg 0:
+    repeats: ref='6' -> '11'
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun2.bin', 'BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> '664'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_sferum_ru.bin'
+  seg 5:
+    repeats: ref='6' -> '11'
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun2.bin', 'BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> '664'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_sferum_ru.bin'
+  seg 7:
+    cutoff: ref='n3' -> 'n4'
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun2.bin', 'BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-unknown: ref=None -> ['BIN:stun2.bin', 'BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> '664'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_sferum_ru.bin'
+  seg 8:
+    cutoff: ref='n2' -> 'n4'
+    repeats: ref='12' -> '10'
+====================================================================================================
+general (ALT12).bat
+  seg 0:
+    repeats: ref='6' -> '11'
+  seg 1:
+    fake-discord: ref=['BIN:ACTIVE_DISCORD_UDP.bin'] -> ['BIN:stun.bin', 'BIN:ACTIVE_DISCORD_UDP.bin']
+    repeats: ref='6' -> '3'
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=hostfakesplit'
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=www.google.com'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> '664'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_sferum_ru.bin'
+  seg 5:
+    repeats: ref='6' -> '11'
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> '664'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_sferum_ru.bin'
+  seg 7:
+    cutoff: ref='n3' -> 'n4'
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-unknown: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> '664'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_sferum_ru.bin'
+  seg 8:
+    cutoff: ref='n2' -> 'n4'
+    repeats: ref='12' -> '10'
+====================================================================================================
+general (ALT13).bat
+  seg 0:
+    repeats: ref='6' -> '11'
+  seg 1:
+    repeats: ref='6' -> '5'
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '7'
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=hostfakesplit'
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=www.google.com'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,hostfakesplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_sochi_park.bin']
+    fake-tls: ref=None -> ['BIN:tls_clienthello_sochi_park.bin', 'BIN:stun2.bin']
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=mail.ru,altorder=1'
+    repeats: ref=None -> '5'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 5:
+    repeats: ref='6' -> '11'
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,hostfakesplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_sochi_park.bin']
+    fake-tls: ref=None -> ['BIN:tls_clienthello_sochi_park.bin', 'BIN:stun2.bin']
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=mail.ru,altorder=1'
+    repeats: ref=None -> '5'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 7:
+    cutoff: ref='n3' -> 'n4'
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,hostfakesplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_sochi_park.bin']
+    fake-tls: ref=None -> ['BIN:tls_clienthello_sochi_park.bin', 'BIN:stun2.bin']
+    fake-unknown: ref=None -> ['BIN:tls_clienthello_sochi_park.bin', 'BIN:stun2.bin']
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=mail.ru,altorder=1'
+    repeats: ref=None -> '5'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 8:
+    cutoff: ref='n2' -> 'n4'
+    repeats: ref='12' -> '10'
+====================================================================================================
+general (ALT2).bat
+  seg 2:
+    split-pos: ref='1' -> '2'
+    split-seqovl: ref='681' -> '652'
+  seg 3:
+    split-pos: ref='1' -> '2'
+    split-seqovl: ref='681' -> '652'
+  seg 4:
+    split-pos: ref='1' -> '2'
+    split-seqovl: ref='568' -> '652'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_google_com.bin'
+  seg 6:
+    split-pos: ref='1' -> '2'
+    split-seqovl: ref='568' -> '652'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_google_com.bin'
+  seg 7:
+    split-pos: ref='1' -> '2'
+    split-seqovl: ref='568' -> '652'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_google_com.bin'
+====================================================================================================
+general (ALT3).bat
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,hostfakesplit'
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=www.google.com,altorder=1'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,hostfakesplit'
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=www.google.com,altorder=1'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,hostfakesplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=ya.ru'
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=ya.ru,altorder=1'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,hostfakesplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=ya.ru'
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=ya.ru,altorder=1'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 7:
+    cutoff: ref='n3' -> 'n4'
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,hostfakesplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=ya.ru'
+    fake-unknown: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=ya.ru,altorder=1'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 8:
+    cutoff: ref='n2' -> 'n4'
+    repeats: ref='12' -> '10'
+====================================================================================================
+general (ALT4).bat
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 7:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_www_google_com.bin']
+    fake-unknown: ref=None -> ['BIN:stun.bin', 'BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 8:
+    repeats: ref='12' -> '10'
+====================================================================================================
+general (ALT5).bat
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=syndata,multidisorder'
+    filters: ref=['--filter-tcp=2053,2083,2087,2096,8443'] -> ['--filter-l3=ipv4', '--filter-tcp=80,443,2053,2083,2087,2096,8443']
+    hostlists: ref=['--hostlist-domains=discord.media'] -> None
+    ipsets: ref=None -> ['--ipset-exclude="%LISTS%ipset-exclude.txt"', '--ipset-exclude="%LISTS%ipset-exclude-user.txt"']
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 3:
+    any-protocol: ref=None -> True
+    cutoff: ref=None -> 'n4'
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=syndata,multidisorder'
+    filters: ref=['--filter-tcp=443'] -> ['--filter-tcp=%GameFilterTCP%']
+    hostlists: ref=['--hostlist="%LISTS%list-google.txt"'] -> None
+    ipsets: ref=None -> ['--ipset="%LISTS%ipset-all.txt"', '--ipset-exclude="%LISTS%ipset-exclude.txt"', '--ipset-exclude="%LISTS%ipset-exclude-user.txt"']
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-quic: ref=None -> ['BIN:quic_initial_www_google_com.bin']
+    filters: ref=['--filter-tcp=80,443'] -> ['--filter-udp=443']
+    hostlists: ref=['--hostlist="%LISTS%list-general.txt"', '--hostlist="%LISTS%list-general-user.txt"', '--hostlist-exclude="%LISTS%list-exclude.txt"', '--hostlist-exclude="%LISTS%list-exclude-user.txt"'] -> ['--hostlist-exclude="%LISTS%list-exclude.txt"', '--hostlist-exclude="%LISTS%list-exclude-user.txt"']
+    ipsets: ref=['--ipset-exclude="%LISTS%ipset-exclude.txt"', '--ipset-exclude="%LISTS%ipset-exclude-user.txt"'] -> ['--ipset="%LISTS%ipset-all.txt"', '--ipset-exclude="%LISTS%ipset-exclude.txt"', '--ipset-exclude="%LISTS%ipset-exclude-user.txt"']
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 5:
+    any-protocol: ref=None -> True
+    cutoff: ref=None -> 'n3'
+    fake-quic: ref=['BIN:quic_initial_www_google_com.bin'] -> None
+    fake-unknown-udp: ref=None -> ['BIN:ACTIVE_GAME_UDP.bin']
+    filters: ref=['--filter-udp=443'] -> ['--filter-udp=%GameFilterUDP%']
+    hostlists: ref=['--hostlist-exclude="%LISTS%list-exclude.txt"', '--hostlist-exclude="%LISTS%list-exclude-user.txt"'] -> None
+    repeats: ref='6' -> '14'
+  seg 6: MISSING (ref has seg 6)
+  seg 7: MISSING (ref has seg 7)
+  seg 8: MISSING (ref has seg 8)
+====================================================================================================
+general (ALT6).bat
+  seg 4:
+    split-seqovl: ref='568' -> '681'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_google_com.bin'
+  seg 6:
+    split-seqovl: ref='568' -> '681'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_google_com.bin'
+  seg 7:
+    split-seqovl: ref='568' -> '681'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_google_com.bin'
+====================================================================================================
+general (ALT7).bat
+  seg 2:
+    split-pos: ref='1' -> '2,sniext+1'
+    split-seqovl: ref='681' -> '679'
+  seg 3:
+    split-pos: ref='1' -> '2,sniext+1'
+    split-seqovl: ref='681' -> '679'
+  seg 4:
+    split-pos: ref='1' -> '2,sniext+1'
+    split-seqovl: ref='568' -> '679'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_google_com.bin'
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=syndata'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 7:
+    cutoff: ref='n3' -> 'n4'
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=syndata'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+====================================================================================================
+general (ALT8).bat
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-tls-mod: ref=None -> 'none'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-tls-mod: ref=None -> 'none'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'none'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'none'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 7:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'none'
+    fake-unknown: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+====================================================================================================
+general (ALT9).bat
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=hostfakesplit'
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=www.google.com'
+    repeats: ref=None -> '4'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=hostfakesplit'
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=www.google.com'
+    repeats: ref=None -> '4'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=hostfakesplit'
+    fooling: ref=None -> 'ts,md5sig'
+    hostfakesplit-mod: ref=None -> 'host=ozon.ru'
+    repeats: ref=None -> '4'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=hostfakesplit'
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=ozon.ru'
+    repeats: ref=None -> '4'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 7:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=hostfakesplit'
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=ozon.ru'
+    repeats: ref=None -> '4'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+====================================================================================================
+general (EXP).bat
+  seg 0:
+    filters: ref=['--filter-udp=443'] -> ['--filter-l7=quic']
+    repeats: ref='6' -> '11'
+  seg 1:
+    any-protocol: ref=None -> True
+    cutoff: ref=None -> 'n4'
+    fake-discord: ref=['BIN:ACTIVE_DISCORD_UDP.bin'] -> ['BIN:quic_initial_www_google_com.bin', 'BIN:ACTIVE_DISCORD_UDP.bin']
+    fake-unknown-udp: ref=None -> ['BIN:quic_initial_www_google_com.bin', 'BIN:ACTIVE_DISCORD_UDP.bin']
+    filters: ref=['--filter-udp=19294-19344,50000-50100', '--filter-l7=discord,stun'] -> ['--filter-udp=19294-19344,50000-50100', '--filter-l7=discord,stun,unknown']
+    repeats: ref='6' -> '4'
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=hostfakesplit'
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=www.google.com'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '4'
+    split-seqovl: ref='568' -> '480'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:stun2.bin'
+  seg 5:
+    repeats: ref='6' -> '11'
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'ts'
+    hostlists: ref=['--hostlist-exclude="%LISTS%list-exclude.txt"', '--hostlist-exclude="%LISTS%list-exclude-user.txt"'] -> ['--hostlist-exclude="%LISTS%list-exclude.txt"', '--hostlist-exclude="%LISTS%list-exclude-user.txt"', '--hostlist-exclude-domains=fonts.googleapis.com']
+    repeats: ref=None -> '4'
+    split-seqovl: ref='568' -> '480'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:stun2.bin'
+  seg 7:
+    cutoff: ref='n3' -> 'n4'
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun2.bin', 'BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> '664'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_sferum_ru.bin'
+  seg 8:
+    cutoff: ref='n2' -> 'n4'
+    fake-unknown-udp: ref=['BIN:ACTIVE_GAME_UDP.bin'] -> ['BIN:quic_initial_4pda_to.bin', 'BIN:ACTIVE_GAME_UDP.bin']
+    repeats: ref='12' -> '5'
+====================================================================================================
+general (FAKE TLS AUTO ALT).bat
+  seg 0:
+    repeats: ref='6' -> '11'
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,fakedsplit'
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,fakedsplit'
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,fakedsplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 5:
+    repeats: ref='6' -> '11'
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,fakedsplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 7:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,fakedsplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fake-unknown: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 8:
+    repeats: ref='12' -> '10'
+====================================================================================================
+general (FAKE TLS AUTO ALT2).bat
+  seg 0:
+    repeats: ref='6' -> '11'
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '8'
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '8'
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> '681'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_google_com.bin'
+  seg 5:
+    repeats: ref='6' -> '11'
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> '681'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_google_com.bin'
+  seg 7:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fake-unknown: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> '681'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_google_com.bin'
+  seg 8:
+    repeats: ref='12' -> '10'
+====================================================================================================
+general (FAKE TLS AUTO ALT3).bat
+  seg 0:
+    repeats: ref='6' -> '11'
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> '681'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_google_com.bin'
+  seg 5:
+    repeats: ref='6' -> '11'
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> '681'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_google_com.bin'
+  seg 7:
+    cutoff: ref='n3' -> 'n4'
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multisplit'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fake-unknown: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '8'
+    split-seqovl: ref='568' -> '681'
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> 'BIN:tls_clienthello_www_google_com.bin'
+  seg 8:
+    cutoff: ref='n2' -> 'n3'
+    repeats: ref='12' -> '10'
+====================================================================================================
+general (FAKE TLS AUTO).bat
+  seg 0:
+    repeats: ref='6' -> '11'
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multidisorder'
+    fake-tls: ref=None -> ['0x00000000', '^!']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '11'
+    split-pos: ref='1' -> '1,midsld'
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multidisorder'
+    fake-tls: ref=None -> ['0x00000000', '^!']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '11'
+    split-pos: ref='1' -> '1,midsld'
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multidisorder'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['0x00000000', '^!']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '11'
+    split-pos: ref='1' -> '1,midsld'
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 5:
+    repeats: ref='6' -> '11'
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multidisorder'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['0x00000000', '^!']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '11'
+    split-pos: ref='1' -> '1,midsld'
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 7:
+    cutoff: ref='n3' -> 'n4'
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake,multidisorder'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['0x00000000', '^!']
+    fake-tls-mod: ref=None -> 'rnd,dupsid,sni=www.google.com'
+    fake-unknown: ref=None -> ['0x00000000', 'BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '11'
+    split-pos: ref='1' -> '1,midsld'
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 8:
+    repeats: ref='12' -> '10'
+====================================================================================================
+general (SIMPLE FAKE ALT).bat
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun2.bin', 'BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun2.bin', 'BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 7:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun2.bin', 'BIN:tls_clienthello_www_google_com.bin']
+    fake-unknown: ref=None -> ['BIN:stun2.bin', 'BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'badseq'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 8:
+    repeats: ref='12' -> '10'
+====================================================================================================
+general (SIMPLE FAKE ALT2).bat
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun2.bin', 'BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun2.bin', 'BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 7:
+    cutoff: ref='n3' -> 'n5'
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:stun2.bin', 'BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-unknown: ref=None -> ['BIN:stun2.bin', 'BIN:tls_clienthello_www_sferum_ru.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 8:
+    cutoff: ref='n2' -> 'n3'
+====================================================================================================
+general (SIMPLE FAKE).bat
+  seg 2:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 3:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=hostfakesplit'
+    fooling: ref=None -> 'ts'
+    hostfakesplit-mod: ref=None -> 'host=www.google.com'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='681' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_www_google_com.bin' -> None
+  seg 4:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 6:
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 7:
+    cutoff: ref='n3' -> 'n4'
+    desync: ref='--dpi-desync=multisplit' -> '--dpi-desync=fake'
+    fake-http: ref=None -> ['BIN:tls_clienthello_www_sferum_ru.bin']
+    fake-tls: ref=None -> ['BIN:tls_clienthello_www_google_com.bin']
+    fake-unknown: ref=None -> ['BIN:stun2.bin', 'BIN:tls_clienthello_www_google_com.bin']
+    fooling: ref=None -> 'ts'
+    repeats: ref=None -> '6'
+    split-pos: ref='1' -> None
+    split-seqovl: ref='568' -> None
+    split-seqovl-pattern: ref='BIN:tls_clienthello_4pda_to.bin' -> None
+  seg 8:
+    cutoff: ref='n2' -> 'n3'
