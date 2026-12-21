@@ -1,0 +1,705 @@
+<#
+    AI Region Bypass for zapret-discord-youtube (service.bat menu option 13)
+
+    Problem: Google denies access from Russian IPs with
+        400 User location is not supported / UNSUPPORTED_LOCATION
+    for Antigravity and Gemini / AI Studio backend hosts.
+
+    Solution: route ONLY the Google AI domains listed below through a Smart DNS
+    SNI relay (TLS is passed through untouched, certificate stays genuine Google).
+    Everything else (sign-in, banking, etc.) keeps going direct.
+
+    Variants:
+      - NRPT + DoH: per-domain Name Resolution Policy rules point to a DoH
+        server; the provider returns a relay IP. Dynamic, no hosts changes,
+        but browsers with built-in Secure DNS (DoH) may bypass NRPT.
+      - Hosts: static mapping of the domains to a known relay IP. Works for
+        every app and browser, but the relay IP is fixed.
+
+    Tested with Windows PowerShell 5.1. Requires administrator rights.
+#>
+
+$ErrorActionPreference = 'Stop'
+
+$ScriptDir         = Split-Path -Parent $MyInvocation.MyCommand.Path
+$StateFile         = Join-Path $ScriptDir 'ai-region.state'
+$HostsFile         = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+$HostsBackup       = Join-Path $ScriptDir 'ai-region.hosts.backup'
+$HostsBegin        = '# >>> zapret-ai-region-begin >>>'
+$HostsEnd          = '# <<< zapret-ai-region-end <<<'
+$NrptCommentPrefix = 'zapret-ai-region'
+
+# Core domains: Google AI endpoints (Antigravity gate hosts, Gemini web/RPC, AI Studio, Labs).
+# All of them were verified against both DoH providers and/or the relays by SNI.
+$Domains = @(
+    # Gate hosts: server-side location check (HTTP 400)
+    'cloudcode-pa.googleapis.com'
+    'daily-cloudcode-pa.googleapis.com'
+    'generativelanguage.googleapis.com'
+    'aicode.googleapis.com'
+    # Gemini web / RPC backends (missing geminiweb-pa.* keeps Gemini web broken)
+    'gemini.google.com'
+    'gemini.google'
+    'gemini.gstatic.com'
+    'geminiweb-pa.clients6.google.com'
+    'geminiweb-pa.clients.google.com'
+    'geminiweb-pa.googleapis.com'
+    'bard.google.com'
+    'proactivebackend-pa.googleapis.com'
+    'robinfrontend-pa.googleapis.com'
+    'waa-pa.clients6.google.com'
+    'geller-pa.googleapis.com'
+    'geller-pa.clients6.google.com'
+    'speechs3proto2-pa.googleapis.com'
+    'assistant-s3-pa.googleapis.com'
+    # AI Studio / makersuite
+    'aistudio.google.com'
+    'ai.google.dev'
+    'ai.studio'
+    'makersuite.google.com'
+    'alkalimakersuite-pa.googleapis.com'
+    'alkalicore-pa.clients6.google.com'
+    'alkalicore-pa.googleapis.com'
+    'alkalimakersuite-pa.clients6.google.com'
+    'webchannel-alkalimakersuite-pa.clients6.google.com'
+    'aisandbox-pa.googleapis.com'
+    # Google Labs and related AI services
+    'notebooklm.google.com'
+    'notebooklm.google'
+    'jules.google.com'
+    'labs.google'
+    'flow.google.com'
+    'stitch.withgoogle.com'
+    'aitestkitchen.withgoogle.com'
+    'generativeai.google'
+    'deepmind.google'
+    'deepmind.com'
+    'aiplatform.googleapis.com'
+)
+
+# Google sign-in / session / supporting API hosts for Gemini web.
+# Google ties the signed-in session to the region it sees on the auth hosts: if
+# accounts.google.com goes direct from a Russian IP while gemini.google.com goes via
+# the relay, Gemini web still answers "Gemini is not available in your region (1060)".
+# MagicDNS substitutes all of these, so MagicDNS variants (NRPT + Hosts) route them
+# together with Gemini. They are NOT added to the Pereval variants: Pereval does not
+# substitute them in DoH mode, and its relay is not meant for Google sign-in.
+$GeminiSessionDomains = @(
+    'accounts.google.com'
+    'oauth2.googleapis.com'
+    'www.googleapis.com'
+    'firebaseinstallations.googleapis.com'
+    'apis.google.com'
+    'ogs.google.com'
+    'people-pa.clients6.google.com'
+    'peoplestack-pa.clients6.google.com'
+    'notifications-pa.googleapis.com'
+    'assistantfrontend-pa.googleapis.com'
+    'lamssettings-pa.googleapis.com'
+    'taskassist-pa.googleapis.com'
+    'play.google.com'
+    's-aiplatform.googleapis.com'
+)
+
+$Providers = [ordered]@{
+    'nrpt-pereval' = @{
+        Label       = 'NRPT + DoH: Pereval'
+        Mode        = 'nrpt'
+        DohIp       = '153.80.200.170'
+        DohTemplate = 'https://free.pereval.top/dns-query'
+        Relay       = '144.31.159.229'
+    }
+    'nrpt-magicdns' = @{
+        Label        = 'NRPT + DoH: MagicDNS (Gemini)'
+        Mode         = 'nrpt'
+        DohIp        = '217.144.190.216'
+        DohTemplate  = 'https://dns.magicdns.ru/dns-query'
+        Relay        = '217.144.190.216'
+        ExtraDomains = $GeminiSessionDomains
+    }
+    'hosts-pereval' = @{
+        Label = 'Hosts: Pereval relay'
+        Mode  = 'hosts'
+        Relay = '144.31.159.229'
+    }
+    'hosts-magicdns-se' = @{
+        Label        = 'Hosts: MagicDNS SE (Gemini)'
+        Mode         = 'hosts'
+        Relay        = '217.144.190.216'
+        ExtraDomains = $GeminiSessionDomains
+    }
+    'hosts-magicdns-fi' = @{
+        Label        = 'Hosts: MagicDNS FI (Gemini)'
+        Mode         = 'hosts'
+        Relay        = '109.120.187.249'
+        ExtraDomains = $GeminiSessionDomains
+    }
+}
+
+$OurDohAddresses = @('153.80.200.170', '217.144.190.216', '109.120.187.249')
+$OurDohTemplates = @('https://free.pereval.top/dns-query', 'https://dns.magicdns.ru/dns-query')
+$KnownRelays     = @('144.31.159.229', '217.144.190.216', '109.120.187.249')
+$GoogleCidrs     = @(
+    '64.233.160.0/19', '66.102.0.0/20', '66.249.64.0/19', '72.14.192.0/18', '74.125.0.0/16',
+    '108.177.0.0/17', '142.250.0.0/15', '172.217.0.0/16', '172.253.0.0/16', '173.194.0.0/16',
+    '209.85.128.0/17', '216.58.192.0/19', '216.239.32.0/19'
+)
+
+# ---------------------------------------------------------------------------
+# Basic helpers
+# ---------------------------------------------------------------------------
+
+function Write-Green  { param([string]$Text) Write-Host $Text -ForegroundColor Green }
+function Write-Red    { param([string]$Text) Write-Host $Text -ForegroundColor Red }
+function Write-Yellow { param([string]$Text) Write-Host $Text -ForegroundColor Yellow }
+function Write-Cyan   { param([string]$Text) Write-Host $Text -ForegroundColor Cyan }
+
+function Test-Admin {
+    $identity  = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Wait-Key {
+    Write-Host ''
+    [void](Read-Host '  Press Enter to continue')
+}
+
+function Clear-DnsCache {
+    try {
+        Clear-DnsClientCache -Confirm:$false -ErrorAction Stop | Out-Null
+    } catch {
+        try { & ipconfig /flushdns | Out-Null } catch { }
+    }
+}
+
+function Read-StateKey {
+    if (Test-Path -LiteralPath $StateFile) {
+        $line = Get-Content -LiteralPath $StateFile -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($line) { return $line.Trim() }
+    }
+    return 'disabled'
+}
+
+function Write-StateKey {
+    param([string]$Key)
+    $enc = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($StateFile, ($Key + "`r`n"), $enc)
+}
+
+# ---------------------------------------------------------------------------
+# Network / IP helpers
+# ---------------------------------------------------------------------------
+
+function Resolve-A {
+    param([string]$Name)
+    $ips = @()
+    try {
+        $ips = @([System.Net.Dns]::GetHostAddresses($Name) |
+            Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork } |
+            ForEach-Object { $_.IPAddressToString })
+    } catch { }
+    return @($ips | Where-Object { $_ } | Select-Object -Unique)
+}
+
+function Test-IpInCidr {
+    param([string]$Ip, [string]$Cidr)
+    try {
+        $parts = $Cidr.Split('/')
+        $ipB   = [System.Net.IPAddress]::Parse($Ip).GetAddressBytes()
+        $netB  = [System.Net.IPAddress]::Parse($parts[0]).GetAddressBytes()
+        $bits  = [int]$parts[1]
+        $full  = [math]::Floor($bits / 8)
+        $rem   = $bits % 8
+        for ($i = 0; $i -lt $full; $i++) {
+            if ($ipB[$i] -ne $netB[$i]) { return $false }
+        }
+        if ($rem -gt 0) {
+            $mask = [byte](256 - [int][math]::Pow(2, 8 - $rem))
+            if (($ipB[$full] -band $mask) -ne ($netB[$full] -band $mask)) { return $false }
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Test-GoogleIp {
+    param([string]$Ip)
+    foreach ($cidr in $GoogleCidrs) {
+        if (Test-IpInCidr -Ip $Ip -Cidr $cidr) { return $true }
+    }
+    return $false
+}
+
+function Test-TcpPort {
+    param([string]$Ip, [int]$Port = 443, [int]$TimeoutMs = 4000)
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $addr = [System.Net.IPAddress]::Parse($Ip)
+        $iar  = $client.BeginConnect($addr, $Port, $null, $null)
+        if (-not $iar.AsyncWaitHandle.WaitOne($TimeoutMs, $false)) { return $false }
+        $client.EndConnect($iar)
+        return $true
+    } catch {
+        return $false
+    } finally {
+        try { $client.Close() } catch { }
+    }
+}
+
+function Invoke-CurlProbe {
+    param([string]$Domain, [string]$Ip)
+    $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
+    if (-not $curl) { return 'curl.exe not found' }
+    try {
+        $out  = & $curl.Source --silent --show-error --max-time 8 --output NUL --write-out 'HTTP %{http_code} ssl=%{ssl_verify_result} connect=%{time_connect}s' --resolve "$($Domain):443:$Ip" "https://$Domain/" 2>&1
+        $code = $LASTEXITCODE
+        return ("{0} (exit {1})" -f (($out | Out-String).Trim()), $code)
+    } catch {
+        return "curl failed: $($_.Exception.Message)"
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Provider domain lists
+# ---------------------------------------------------------------------------
+
+function Get-ProviderDomains {
+    param([hashtable]$Provider)
+    $list = @($Domains)
+    if ($Provider.ContainsKey('ExtraDomains')) { $list += @($Provider.ExtraDomains) }
+    return @($list | Select-Object -Unique)
+}
+
+function Test-ConfigOutdated {
+    param([string]$StateKey)
+    if (-not $Providers.Contains($StateKey)) { return $false }
+    $provider = $Providers[$StateKey]
+    $expected = @(Get-ProviderDomains -Provider $provider)
+
+    if ($provider.Mode -eq 'hosts') {
+        if (-not (Test-Path -LiteralPath $HostsFile)) { return $false }
+        $content = [System.IO.File]::ReadAllText($HostsFile)
+        if (-not ($content.Contains($HostsBegin) -and $content.Contains($HostsEnd))) { return $false }
+        foreach ($d in $expected) {
+            if ($content -notmatch ("(?m)^\S+\s+" + [regex]::Escape($d) + "\s*$")) { return $true }
+        }
+        return $false
+    }
+
+    $rules = @(Get-AiNrptRules | Where-Object { $_.Comment -eq "$NrptCommentPrefix/$StateKey" })
+    $names = @($rules | ForEach-Object { $_.Namespace })
+    foreach ($d in $expected) {
+        if ($names -notcontains $d) { return $true }
+    }
+    return $false
+}
+
+# ---------------------------------------------------------------------------
+# Hosts file block
+# ---------------------------------------------------------------------------
+
+function Test-HostsBlock {
+    if (-not (Test-Path -LiteralPath $HostsFile)) { return $false }
+    $content = [System.IO.File]::ReadAllText($HostsFile)
+    return ($content.Contains($HostsBegin) -and $content.Contains($HostsEnd))
+}
+
+function Remove-HostsBlock {
+    if (-not (Test-Path -LiteralPath $HostsFile)) { return $false }
+    $content = [System.IO.File]::ReadAllText($HostsFile)
+    $pattern = '(?ms)^' + [regex]::Escape($HostsBegin) + '\r?\n.*?^' + [regex]::Escape($HostsEnd) + '\r?\n?'
+    if ($content -notmatch $pattern) { return $false }
+    $newContent = [regex]::Replace($content, $pattern, '')
+    $enc = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($HostsFile, $newContent, $enc)
+    return $true
+}
+
+function Add-HostsBlock {
+    param([string]$Relay, [string[]]$HostDomains)
+    $content = ''
+    if (Test-Path -LiteralPath $HostsFile) {
+        if (-not (Test-Path -LiteralPath $HostsBackup)) {
+            Copy-Item -LiteralPath $HostsFile -Destination $HostsBackup -Force
+        }
+        $content = [System.IO.File]::ReadAllText($HostsFile)
+    }
+    if ($content.Length -gt 0 -and -not $content.EndsWith("`n")) { $content += "`r`n" }
+
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append($content)
+    [void]$sb.Append($HostsBegin + "`r`n")
+    [void]$sb.Append("# Managed by service.bat (AI Region Bypass). Do not edit lines inside this block.`r`n")
+    [void]$sb.Append("# Relay: $Relay`r`n")
+    foreach ($d in $HostDomains) {
+        [void]$sb.Append("$Relay $d`r`n")
+    }
+    [void]$sb.Append($HostsEnd + "`r`n")
+
+    $enc = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($HostsFile, $sb.ToString(), $enc)
+}
+
+# ---------------------------------------------------------------------------
+# NRPT rules and DoH templates
+# ---------------------------------------------------------------------------
+
+function Get-AiNrptRules {
+    $rules = @()
+    try {
+        $rules = @(Get-DnsClientNrptRule -ErrorAction SilentlyContinue |
+            Where-Object { $_.Comment -like "$NrptCommentPrefix*" })
+    } catch { }
+    return $rules
+}
+
+function Get-DohEntry {
+    param([string]$Ip)
+    try {
+        return (Get-DnsClientDohServerAddress -ServerAddress $Ip -ErrorAction SilentlyContinue | Select-Object -First 1)
+    } catch {
+        return $null
+    }
+}
+
+function Ensure-DohEntry {
+    param([string]$Ip, [string]$Template)
+    $existing = Get-DohEntry -Ip $Ip
+    if ($existing) {
+        $same = ($existing.DohTemplate -eq $Template) -and [bool]$existing.AutoUpgrade -and (-not [bool]$existing.AllowFallbackToUdp)
+        if ($same) { return }
+        try {
+            Set-DnsClientDohServerAddress -ServerAddress $Ip -DohTemplate $Template -AllowFallbackToUdp $false -AutoUpgrade $true -Confirm:$false -ErrorAction Stop | Out-Null
+            return
+        } catch {
+            try { Remove-DnsClientDohServerAddress -ServerAddress $Ip -Confirm:$false -ErrorAction SilentlyContinue | Out-Null } catch { }
+            Add-DnsClientDohServerAddress -ServerAddress $Ip -DohTemplate $Template -AllowFallbackToUdp $false -AutoUpgrade $true -Confirm:$false -ErrorAction Stop | Out-Null
+            return
+        }
+    }
+    Add-DnsClientDohServerAddress -ServerAddress $Ip -DohTemplate $Template -AllowFallbackToUdp $false -AutoUpgrade $true -Confirm:$false -ErrorAction Stop | Out-Null
+}
+
+function Add-NrptRules {
+    param([string]$Key, [string]$DnsIp, [string[]]$RuleDomains)
+    foreach ($d in $RuleDomains) {
+        Add-DnsClientNrptRule -Namespace $d -NameServers @($DnsIp) -Comment "$NrptCommentPrefix/$Key" -DisplayName "zapret AI region ($Key)" -Confirm:$false -ErrorAction Stop | Out-Null
+    }
+}
+
+function Remove-OurDohEntries {
+    $removed = $false
+    foreach ($ip in $OurDohAddresses) {
+        $entry = Get-DohEntry -Ip $ip
+        if ($entry -and ($OurDohTemplates -contains $entry.DohTemplate)) {
+            try {
+                Remove-DnsClientDohServerAddress -ServerAddress $ip -Confirm:$false -ErrorAction Stop | Out-Null
+                $removed = $true
+            } catch { }
+        }
+    }
+    return $removed
+}
+
+# ---------------------------------------------------------------------------
+# Apply / cleanup
+# ---------------------------------------------------------------------------
+
+function Clear-AiRegion {
+    $changed = $false
+    if (Remove-HostsBlock) { $changed = $true }
+
+    $rules = @(Get-AiNrptRules)
+    foreach ($rule in $rules) {
+        try {
+            Remove-DnsClientNrptRule -Name $rule.Name -Force -Confirm:$false -ErrorAction Stop | Out-Null
+            $changed = $true
+        } catch { }
+    }
+
+    if (Remove-OurDohEntries) { $changed = $true }
+    if ($changed) { Clear-DnsCache }
+    return $changed
+}
+
+function Test-Applied {
+    param([hashtable]$Provider)
+    Clear-DnsCache
+    Start-Sleep -Milliseconds 400
+
+    $checkDomain = 'cloudcode-pa.googleapis.com'
+    $ips = @(Resolve-A -Name $checkDomain)
+    if ($ips.Count -eq 0) {
+        return @{ Ok = $false; Message = "System resolver returned no IPv4 address for $checkDomain" }
+    }
+
+    if ($Provider.Mode -eq 'hosts') {
+        if ($ips -contains $Provider.Relay) {
+            if (Test-TcpPort -Ip $Provider.Relay) {
+                return @{ Ok = $true; Message = "$checkDomain -> $($Provider.Relay) (relay, TCP 443 OK)" }
+            }
+            return @{ Ok = $false; Message = "Relay $($Provider.Relay) is not reachable on TCP 443" }
+        }
+        return @{ Ok = $false; Message = "$checkDomain resolves to $($ips -join ', ') instead of relay $($Provider.Relay)" }
+    }
+
+    $relayIps = @($ips | Where-Object { -not (Test-GoogleIp -Ip $_) })
+    if ($relayIps.Count -eq 0) {
+        return @{ Ok = $false; Message = "$checkDomain resolves to Google IPs ($($ips -join ', ')); NRPT + DoH is not active" }
+    }
+    foreach ($rip in $relayIps) {
+        if (Test-TcpPort -Ip $rip) {
+            return @{ Ok = $true; Message = "$checkDomain -> $rip (relay, TCP 443 OK)" }
+        }
+    }
+    return @{ Ok = $false; Message = "$checkDomain -> $($relayIps -join ', '), but TCP 443 is not reachable on the relay" }
+}
+
+function Write-ApplyNotes {
+    param([hashtable]$Provider)
+    if ($Provider.Mode -eq 'nrpt') {
+        Write-Host '  Note: Chrome / Edge / Yandex Browser with built-in "Secure DNS" (DoH) may ignore'
+        Write-Host '        NRPT rules. If the error remains, switch to one of the Hosts variants.'
+    } else {
+        Write-Host '  Note: the hosts variant uses a fixed relay IP. If it stops working later,'
+        Write-Host '        try another Hosts variant or an NRPT + DoH variant from this menu.'
+    }
+}
+
+function Invoke-Apply {
+    param([string]$Key)
+    $p = $Providers[$Key]
+    $domains = @(Get-ProviderDomains -Provider $p)
+
+    Write-Host ''
+    Write-Cyan "Applying: $($p.Label) ($($domains.Count) domains)"
+    try {
+        [void](Clear-AiRegion)
+
+        if ($p.Mode -eq 'hosts') {
+            Add-HostsBlock -Relay $p.Relay -HostDomains $domains
+        } else {
+            Ensure-DohEntry -Ip $p.DohIp -Template $p.DohTemplate
+            Add-NrptRules -Key $Key -DnsIp $p.DohIp -RuleDomains $domains
+        }
+
+        $result = Test-Applied -Provider $p
+        if ($result.Ok) {
+            Write-StateKey -Key $Key
+            Write-Host ''
+            Write-Green "Applied: $($p.Label)"
+            Write-Host "  Check: $($result.Message)"
+            Write-Host ''
+            Write-Host '  Restart your browser (gemini.google.com, aistudio.google.com) and Antigravity / agy CLI.'
+            Write-ApplyNotes -Provider $p
+            if ($p.ContainsKey('ExtraDomains')) {
+                Write-Host '  Google sign-in/session hosts (accounts.google.com, oauth2, www.googleapis.com, ...)'
+                Write-Host '  are routed via the same relay, so Google does not pin the Gemini session to RU (1060).'
+                Write-Host '  If error 1060 remains: fully restart the browser, sign out and sign in again'
+                Write-Host '  (now via the relay), or test in a clean browser profile / another Google account.'
+            } else {
+                Write-Host '  Only Google AI domains are routed via the relay; sign-in (accounts.google.com) stays direct.'
+                Write-Host '  For Gemini web in a browser prefer a MagicDNS (Gemini) variant: it also routes the'
+                Write-Host '  sign-in/session hosts, otherwise Google may keep answering 1060.'
+            }
+            Write-Host '  Account-level limits (402 / ineligible / quota / account country) are not fixed by this.'
+        } else {
+            Write-Red "Validation failed: $($result.Message)"
+            [void](Clear-AiRegion)
+            Write-StateKey -Key 'disabled'
+            Write-Yellow 'Changes were reverted. Try another variant (another provider or a Hosts variant).'
+        }
+    } catch {
+        Write-Red "Failed to apply $($p.Label): $($_.Exception.Message)"
+        try { [void](Clear-AiRegion) } catch { }
+        try { Write-StateKey -Key 'disabled' } catch { }
+        Write-Yellow 'Changes were reverted. Try another variant.'
+    }
+}
+
+function Invoke-Disable {
+    Write-Host ''
+    try {
+        $changed = Clear-AiRegion
+        Write-StateKey -Key 'disabled'
+        if ($changed) {
+            Write-Green 'AI region bypass disabled. Hosts block, NRPT rules and DoH entries were removed.'
+        } else {
+            Write-Yellow 'No active AI region bypass artifacts were found. State is set to disabled.'
+        }
+        Write-Host '  Restart the browser to clear cached connections.'
+    } catch {
+        Write-Red "Failed to disable: $($_.Exception.Message)"
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Diagnostics
+# ---------------------------------------------------------------------------
+
+function Show-Diagnostics {
+    Write-Host ''
+    Write-Cyan '=== AI Region Bypass diagnostics ==='
+
+    $stateKey   = Read-StateKey
+    $stateLabel = 'disabled'
+    if ($Providers.Contains($stateKey)) { $stateLabel = $Providers[$stateKey].Label }
+    $hostsState = 'absent'
+    if (Test-HostsBlock) { $hostsState = 'present' }
+    $rules   = @(Get-AiNrptRules)
+    $dohList = @()
+    foreach ($ip in $OurDohAddresses) {
+        $entry = Get-DohEntry -Ip $ip
+        if ($entry -and ($OurDohTemplates -contains $entry.DohTemplate)) {
+            $dohList += "$ip ($($entry.DohTemplate))"
+        }
+    }
+    $dohState = 'none'
+    if ($dohList.Count -gt 0) { $dohState = $dohList -join '; ' }
+
+    Write-Host ("  State file      : {0}" -f $stateLabel)
+    Write-Host ("  Hosts block     : {0}" -f $hostsState)
+    Write-Host ("  NRPT rules      : {0}" -f $rules.Count)
+    Write-Host ("  Our DoH entries : {0}" -f $dohState)
+    Write-Host ''
+    Write-Host '  Name resolution for key domains (system resolver):'
+
+    $probeDomains = @(
+        'cloudcode-pa.googleapis.com',
+        'daily-cloudcode-pa.googleapis.com',
+        'generativelanguage.googleapis.com',
+        'aicode.googleapis.com',
+        'gemini.google.com',
+        'geminiweb-pa.clients6.google.com',
+        'accounts.google.com',
+        'oauth2.googleapis.com',
+        'www.googleapis.com',
+        'aistudio.google.com'
+    )
+    foreach ($d in $probeDomains) {
+        $ips = @(Resolve-A -Name $d)
+        if ($ips.Count -eq 0) {
+            Write-Red ("    {0,-40} -> no IPv4 answer" -f $d)
+            continue
+        }
+        $relayIps = @($ips | Where-Object { -not (Test-GoogleIp -Ip $_) })
+        if ($relayIps.Count -gt 0) {
+            $tcpOk = $false
+            foreach ($rip in $relayIps) {
+                if (Test-TcpPort -Ip $rip) { $tcpOk = $true }
+            }
+            if ($tcpOk) {
+                Write-Green ("    {0,-40} -> {1} (relay, TCP 443 OK)" -f $d, ($ips -join ', '))
+            } else {
+                Write-Red ("    {0,-40} -> {1} (relay, TCP 443 FAILED)" -f $d, ($ips -join ', '))
+            }
+        } else {
+            Write-Yellow ("    {0,-40} -> {1} (direct Google IP)" -f $d, ($ips -join ', '))
+        }
+    }
+
+    Write-Host ''
+    Write-Host '  Relay probes (TCP 443 + TLS/HTTP to cloudcode-pa.googleapis.com):'
+    foreach ($relay in $KnownRelays) {
+        if (Test-TcpPort -Ip $relay) {
+            $probe = Invoke-CurlProbe -Domain 'cloudcode-pa.googleapis.com' -Ip $relay
+            Write-Host ("    {0,-16} TCP 443 OK     {1}" -f $relay, $probe)
+        } else {
+            Write-Red ("    {0,-16} TCP 443 FAILED" -f $relay)
+        }
+    }
+
+    Write-Host ''
+    Write-Host '  DoH servers (TCP 443):'
+    foreach ($ip in $OurDohAddresses) {
+        if (Test-TcpPort -Ip $ip) {
+            Write-Host ("    {0,-16} TCP 443 OK" -f $ip)
+        } else {
+            Write-Red ("    {0,-16} TCP 443 FAILED" -f $ip)
+        }
+    }
+
+    Write-Host ''
+    Write-Host '  How to read this:'
+    Write-Host '    - "direct Google IP" means the traffic is NOT going through a relay and'
+    Write-Host '      Google will still answer 400 User location is not supported.'
+    Write-Host '    - If domains resolve to relay IPs but TCP 443 fails, the relay is down here:'
+    Write-Host '      switch to another variant.'
+    Write-Host '    - Always restart the browser / Antigravity after changing variants.'
+}
+
+# ---------------------------------------------------------------------------
+# Menu
+# ---------------------------------------------------------------------------
+
+function Show-Menu {
+    Clear-Host
+    $stateKey   = Read-StateKey
+    $stateLabel = 'disabled'
+    if ($Providers.Contains($stateKey)) { $stateLabel = $Providers[$stateKey].Label }
+
+    Write-Host '=============================================================='
+    Write-Host '  AI REGION BYPASS  (Google "400 User location is not supported")'
+    Write-Host '=============================================================='
+    Write-Host ("  Current: {0}" -f $stateLabel)
+    if (Test-ConfigOutdated -StateKey $stateKey) {
+        Write-Yellow '  NOTE: active configuration was created by an older version and is missing new domains.'
+        Write-Yellow '        Re-apply the same option from this menu to update it.'
+    }
+    Write-Host ''
+    Write-Host '  Dynamic relay: Smart DNS over DoH + NRPT rules'
+    foreach ($k in @('nrpt-pereval', 'nrpt-magicdns')) {
+        $n = 1; if ($k -eq 'nrpt-magicdns') { $n = 2 }
+        $m = ' '; if ($stateKey -eq $k) { $m = '*' }
+        $p = $Providers[$k]
+        Write-Host ("    {0}. [{1}] {2,-29} {3} -> relay {4}" -f $n, $m, $p.Label, $p.DohTemplate, $p.Relay)
+    }
+    Write-Host ''
+    Write-Host '  Static relay: hosts file mapping (works in any browser/app)'
+    $hostsKeys = @('hosts-pereval', 'hosts-magicdns-se', 'hosts-magicdns-fi')
+    for ($i = 0; $i -lt $hostsKeys.Count; $i++) {
+        $k = $hostsKeys[$i]
+        $m = ' '; if ($stateKey -eq $k) { $m = '*' }
+        $p = $Providers[$k]
+        Write-Host ("    {0}. [{1}] {2,-29} relay {3}" -f ($i + 3), $m, $p.Label, $p.Relay)
+    }
+    Write-Host ''
+    Write-Host '    6. Diagnostics / test'
+    Write-Host '    7. Disable AI region bypass (remove hosts / NRPT / DoH changes)'
+    Write-Host '    0. Back'
+    Write-Host ''
+}
+
+function Start-Main {
+    if (-not (Test-Admin)) {
+        Write-Host '[ERROR] Administrator rights are required.' -ForegroundColor Red
+        Write-Host '        Run service.bat as administrator (it elevates itself), then choose option 13.'
+        exit 1
+    }
+    if (-not (Get-Command Add-DnsClientNrptRule -ErrorAction SilentlyContinue)) {
+        Write-Yellow 'Warning: DnsClient PowerShell module not found. NRPT variants will not work, Hosts variants still can be used.'
+    }
+    if (-not (Get-Command Add-DnsClientDohServerAddress -ErrorAction SilentlyContinue)) {
+        Write-Yellow 'Warning: DoH cmdlets not found (Windows 10 1903+ / Windows 11 required). Use Hosts variants.'
+    }
+
+    while ($true) {
+        Show-Menu
+        $choice = Read-Host '  Select option (0-7)'
+        switch ($choice) {
+            '1' { Invoke-Apply -Key 'nrpt-pereval';     Wait-Key }
+            '2' { Invoke-Apply -Key 'nrpt-magicdns';    Wait-Key }
+            '3' { Invoke-Apply -Key 'hosts-pereval';    Wait-Key }
+            '4' { Invoke-Apply -Key 'hosts-magicdns-se'; Wait-Key }
+            '5' { Invoke-Apply -Key 'hosts-magicdns-fi'; Wait-Key }
+            '6' { Show-Diagnostics; Wait-Key }
+            '7' { Invoke-Disable; Wait-Key }
+            '0' { return }
+            default { }
+        }
+    }
+}
+
+Start-Main
