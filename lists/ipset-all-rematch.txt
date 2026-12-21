@@ -1,0 +1,3 @@
+# Rematch (Sloclap) game servers - AWS eu-north-1, Stockholm
+54.115.192.0/19
+
