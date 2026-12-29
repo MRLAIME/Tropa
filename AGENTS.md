@@ -34,11 +34,12 @@ GitHub Copilot и др.), работающих с репозиторием **«�
   из GitHub Releases».
 - **Предыдущий релиз:** `v1.0.0-alpha` — GitHub Pre-release, 2026-12-21 — первый альфа-выпуск
   (AI Region Bypass).
-- **Дата обновления этого файла:** 2026-12-28.
+- **Дата обновления этого файла:** 2026-12-29.
 - **Ключевые возможности сейчас:**
   - служба Windows `zapret` (`winws.exe`) + менеджер `service.bat`; каноническая стратегия —
     `general (FAKE TLS AUTO ALT PLUS v5).bat`;
-  - AI Region Bypass (пункт `13` меню, 5 вариантов: NRPT+DoH и Hosts);
+  - AI Region Bypass (пункт `13` меню, 5 вариантов: NRPT+DoH и Hosts; покрывает Google AI,
+    ChatGPT/OpenAI, Claude/Anthropic, Grok/xAI и Microsoft Copilot);
   - автоматические обновления из GitHub Releases (`utils/tropa-autoupdate.ps1`, задача
     `Tropa Auto-Update`, пункты `6` и `10` меню `service.bat`);
   - игровой фильтр, IPSet-фильтр, пользовательские списки `lists/*-user.txt`.

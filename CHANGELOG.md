@@ -11,6 +11,22 @@
   технические инварианты и обязательный чек-лист обновления документации перед публикацией на
   GitHub; `.github/copilot-instructions.md` — указатель для GitHub Copilot; ссылка в `README.md`.
 
+### Changed
+
+- **AI Region Bypass покрывает не только Google AI, но и другие сервисы** (`utils/ai-region-bypass.ps1`):
+  - ChatGPT / OpenAI — `chatgpt.com`, `auth.openai.com`, `api.openai.com`, `platform.openai.com`,
+    `cdn.platform.openai.com`;
+  - Claude / Anthropic — `claude.ai`, `claude.com`, `anthropic.com`, `api.anthropic.com`,
+    `s-cdn.anthropic.com`;
+  - Grok / xAI — `grok.com`, `x.ai`, `api.x.ai`;
+  - Microsoft Copilot — `copilot.microsoft.com`.
+
+  Списки доменов всех пяти вариантов расширены (MagicDNS — 67 доменов, Pereval — 53); из меток
+  вариантов убран суффикс «(Gemini)». Диагностика (пункт 6) и автопроверка после применения теперь
+  контролируют и новые домены. Проверено в браузере: ChatGPT, Claude, Grok и Copilot работают через
+  релей; Perplexity, DeepSeek и Mistral доступны и напрямую. Формат файла состояния не изменился,
+  поэтому автообновление совместимо.
+
 ## [1.0.1] — 2026-12-22
 
 Статус: **Pre-release** (альфа). Выпуск добавляет автоматические обновления из GitHub.

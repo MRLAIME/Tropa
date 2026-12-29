@@ -1,13 +1,17 @@
 <#
     AI Region Bypass for zapret-discord-youtube (service.bat menu option 13)
 
-    Problem: Google denies access from Russian IPs with
-        400 User location is not supported / UNSUPPORTED_LOCATION
-    for Antigravity and Gemini / AI Studio backend hosts.
+    Problem: AI services deny access from Russian IPs:
+        - Google: 400 User location is not supported / UNSUPPORTED_LOCATION
+          (Antigravity, Gemini, AI Studio backend hosts)
+        - OpenAI/ChatGPT: HTTP 403 on chatgpt.com / auth.openai.com / api.openai.com
+        - Anthropic/Claude: claude.ai redirects to app-unavailable-in-region
+        - xAI/Grok: HTTP 403 on grok.com / x.ai
+        - Microsoft Copilot: HTTP 403 on copilot.microsoft.com
 
-    Solution: route ONLY the Google AI domains listed below through a Smart DNS
-    SNI relay (TLS is passed through untouched, certificate stays genuine Google).
-    Everything else (sign-in, banking, etc.) keeps going direct.
+    Solution: route ONLY the AI domains listed below through a Smart DNS
+    SNI relay (TLS is passed through untouched, certificate stays genuine).
+    Everything else (other sign-ins, banking, etc.) keeps going direct.
 
     Variants:
       - NRPT + DoH: per-domain Name Resolution Policy rules point to a DoH
@@ -114,6 +118,55 @@ $GeminiSessionDomains = @(
     's-aiplatform.googleapis.com'
 )
 
+# OpenAI / ChatGPT hosts. chatgpt.com, auth.openai.com, api.openai.com, platform.openai.com
+# and cdn.platform.openai.com answer HTTP 403 from Russian IPs; through the relay they work.
+# NOT routed (verified working direct): openai.com, oaistatic.com, oaiusercontent.com,
+# auth0.com, auth0.openai.com, ab.chatgpt.com, challenges.cloudflare.com,
+# files.oaiusercontent.com, persistent.oaistatic.com.
+$OpenAiDomains = @(
+    'chatgpt.com'
+    'auth.openai.com'
+    'api.openai.com'
+    'platform.openai.com'
+    'cdn.platform.openai.com'
+)
+
+# Anthropic / Claude hosts. From RU IPs claude.ai redirects to
+# claude.com/app-unavailable-in-region. claude.com and anthropic.com also work
+# direct, but are routed too so the whole service stays on one side of the relay.
+# s-cdn.anthropic.com (images) answers 403 direct; via the relay it serves them.
+# Note: claude.ai may show a Cloudflare challenge on first load; browsers pass
+# it automatically. NOT routed (verified): assets-proxy.anthropic.com and
+# claudeusercontent.com (work direct), sentry.io, statsig.anthropic.com (no DNS).
+$ClaudeDomains = @(
+    'claude.ai'
+    'claude.com'
+    'anthropic.com'
+    'api.anthropic.com'
+    's-cdn.anthropic.com'
+)
+
+# xAI / Grok hosts. grok.com and x.ai answer HTTP 403 from Russian IPs.
+# NOT routed (verified working direct): x.com, grok.x.ai, www.grok.com.
+$GrokDomains = @(
+    'grok.com'
+    'x.ai'
+    'api.x.ai'
+)
+
+# Other AI services blocked from RU. copilot.microsoft.com answers 403 direct;
+# via the relay it redirects to copilot.com, which works direct.
+# NOT routed (verified): deepseek.com, chat.deepseek.com, mistral.ai (work direct);
+# meta.ai (relay does not forward it); perplexity.ai (Cloudflare challenge,
+# undecided - works direct in some browsers).
+$OtherAiDomains = @(
+    'copilot.microsoft.com'
+)
+
+# Membership set for Google domains (used to classify resolved IPs in diagnostics).
+$GoogleDomainSet = @{}
+foreach ($d in (@($Domains) + @($GeminiSessionDomains))) { $GoogleDomainSet[$d] = $true }
+
 $Providers = [ordered]@{
     'nrpt-pereval' = @{
         Label       = 'NRPT + DoH: Pereval'
@@ -123,7 +176,7 @@ $Providers = [ordered]@{
         Relay       = '144.31.159.229'
     }
     'nrpt-magicdns' = @{
-        Label        = 'NRPT + DoH: MagicDNS (Gemini)'
+        Label        = 'NRPT + DoH: MagicDNS'
         Mode         = 'nrpt'
         DohIp        = '217.144.190.216'
         DohTemplate  = 'https://dns.magicdns.ru/dns-query'
@@ -136,13 +189,13 @@ $Providers = [ordered]@{
         Relay = '144.31.159.229'
     }
     'hosts-magicdns-se' = @{
-        Label        = 'Hosts: MagicDNS SE (Gemini)'
+        Label        = 'Hosts: MagicDNS SE'
         Mode         = 'hosts'
         Relay        = '217.144.190.216'
         ExtraDomains = $GeminiSessionDomains
     }
     'hosts-magicdns-fi' = @{
-        Label        = 'Hosts: MagicDNS FI (Gemini)'
+        Label        = 'Hosts: MagicDNS FI'
         Mode         = 'hosts'
         Relay        = '109.120.187.249'
         ExtraDomains = $GeminiSessionDomains
@@ -245,6 +298,17 @@ function Test-GoogleIp {
     return $false
 }
 
+# True when $Ip counts as a relay address for $Domain:
+#  - any known relay IP always counts;
+#  - for Google domains the DoH provider may return a relay IP outside
+#    $KnownRelays, so any non-Google IP counts as a relay for them.
+function Test-RelayIpFor {
+    param([string]$Ip, [string]$Domain)
+    if ($KnownRelays -contains $Ip) { return $true }
+    if ($GoogleDomainSet.ContainsKey($Domain) -and -not (Test-GoogleIp -Ip $Ip)) { return $true }
+    return $false
+}
+
 function Test-TcpPort {
     param([string]$Ip, [int]$Port = 443, [int]$TimeoutMs = 4000)
     $client = New-Object System.Net.Sockets.TcpClient
@@ -282,6 +346,10 @@ function Get-ProviderDomains {
     param([hashtable]$Provider)
     $list = @($Domains)
     if ($Provider.ContainsKey('ExtraDomains')) { $list += @($Provider.ExtraDomains) }
+    $list += @($OpenAiDomains)
+    $list += @($ClaudeDomains)
+    $list += @($GrokDomains)
+    $list += @($OtherAiDomains)
     return @($list | Select-Object -Unique)
 }
 
@@ -442,32 +510,39 @@ function Test-Applied {
     Clear-DnsCache
     Start-Sleep -Milliseconds 400
 
-    $checkDomain = 'cloudcode-pa.googleapis.com'
-    $ips = @(Resolve-A -Name $checkDomain)
-    if ($ips.Count -eq 0) {
-        return @{ Ok = $false; Message = "System resolver returned no IPv4 address for $checkDomain" }
-    }
+    # Validate one Google AI domain and one OpenAI domain: both must go via the relay.
+    $checkDomains = @('cloudcode-pa.googleapis.com', 'chatgpt.com')
 
-    if ($Provider.Mode -eq 'hosts') {
-        if ($ips -contains $Provider.Relay) {
-            if (Test-TcpPort -Ip $Provider.Relay) {
-                return @{ Ok = $true; Message = "$checkDomain -> $($Provider.Relay) (relay, TCP 443 OK)" }
+    foreach ($checkDomain in $checkDomains) {
+        $ips = @(Resolve-A -Name $checkDomain)
+        if ($ips.Count -eq 0) {
+            return @{ Ok = $false; Message = "System resolver returned no IPv4 address for $checkDomain" }
+        }
+
+        if ($Provider.Mode -eq 'hosts') {
+            if ($ips -notcontains $Provider.Relay) {
+                return @{ Ok = $false; Message = "$checkDomain resolves to $($ips -join ', ') instead of relay $($Provider.Relay)" }
             }
-            return @{ Ok = $false; Message = "Relay $($Provider.Relay) is not reachable on TCP 443" }
+            if (-not (Test-TcpPort -Ip $Provider.Relay)) {
+                return @{ Ok = $false; Message = "Relay $($Provider.Relay) is not reachable on TCP 443" }
+            }
+            continue
         }
-        return @{ Ok = $false; Message = "$checkDomain resolves to $($ips -join ', ') instead of relay $($Provider.Relay)" }
+
+        $relayIps = @($ips | Where-Object { Test-RelayIpFor -Ip $_ -Domain $checkDomain })
+        if ($relayIps.Count -eq 0) {
+            return @{ Ok = $false; Message = "$checkDomain resolves to $($ips -join ', '); NRPT + DoH is not active" }
+        }
+        $tcpOk = $false
+        foreach ($rip in $relayIps) {
+            if (Test-TcpPort -Ip $rip) { $tcpOk = $true; break }
+        }
+        if (-not $tcpOk) {
+            return @{ Ok = $false; Message = "$checkDomain -> $($relayIps -join ', '), but TCP 443 is not reachable on the relay" }
+        }
     }
 
-    $relayIps = @($ips | Where-Object { -not (Test-GoogleIp -Ip $_) })
-    if ($relayIps.Count -eq 0) {
-        return @{ Ok = $false; Message = "$checkDomain resolves to Google IPs ($($ips -join ', ')); NRPT + DoH is not active" }
-    }
-    foreach ($rip in $relayIps) {
-        if (Test-TcpPort -Ip $rip) {
-            return @{ Ok = $true; Message = "$checkDomain -> $rip (relay, TCP 443 OK)" }
-        }
-    }
-    return @{ Ok = $false; Message = "$checkDomain -> $($relayIps -join ', '), but TCP 443 is not reachable on the relay" }
+    return @{ Ok = $true; Message = "$($checkDomains -join ' and ') -> relay, TCP 443 OK" }
 }
 
 function Write-ApplyNotes {
@@ -505,7 +580,8 @@ function Invoke-Apply {
             Write-Green "Applied: $($p.Label)"
             Write-Host "  Check: $($result.Message)"
             Write-Host ''
-            Write-Host '  Restart your browser (gemini.google.com, aistudio.google.com) and Antigravity / agy CLI.'
+            Write-Host '  Restart your browser (gemini.google.com, chatgpt.com, claude.ai, grok.com)'
+            Write-Host '  and Antigravity / agy CLI.'
             Write-ApplyNotes -Provider $p
             if ($p.ContainsKey('ExtraDomains')) {
                 Write-Host '  Google sign-in/session hosts (accounts.google.com, oauth2, www.googleapis.com, ...)'
@@ -513,10 +589,11 @@ function Invoke-Apply {
                 Write-Host '  If error 1060 remains: fully restart the browser, sign out and sign in again'
                 Write-Host '  (now via the relay), or test in a clean browser profile / another Google account.'
             } else {
-                Write-Host '  Only Google AI domains are routed via the relay; sign-in (accounts.google.com) stays direct.'
-                Write-Host '  For Gemini web in a browser prefer a MagicDNS (Gemini) variant: it also routes the'
+                Write-Host '  Note: Google sign-in hosts (accounts.google.com) stay direct in this variant.'
+                Write-Host '  For Gemini web in a browser prefer a MagicDNS variant: it also routes the'
                 Write-Host '  sign-in/session hosts, otherwise Google may keep answering 1060.'
             }
+            Write-Host '  Claude may show a Cloudflare challenge on first load; browsers pass it automatically.'
             Write-Host '  Account-level limits (402 / ineligible / quota / account country) are not fixed by this.'
             return $true
         } else {
@@ -594,7 +671,16 @@ function Show-Diagnostics {
         'accounts.google.com',
         'oauth2.googleapis.com',
         'www.googleapis.com',
-        'aistudio.google.com'
+        'aistudio.google.com',
+        'chatgpt.com',
+        'auth.openai.com',
+        'api.openai.com',
+        'claude.ai',
+        'api.anthropic.com',
+        'grok.com',
+        'x.ai',
+        'api.x.ai',
+        'copilot.microsoft.com'
     )
     foreach ($d in $probeDomains) {
         $ips = @(Resolve-A -Name $d)
@@ -602,7 +688,7 @@ function Show-Diagnostics {
             Write-Red ("    {0,-40} -> no IPv4 answer" -f $d)
             continue
         }
-        $relayIps = @($ips | Where-Object { -not (Test-GoogleIp -Ip $_) })
+        $relayIps = @($ips | Where-Object { Test-RelayIpFor -Ip $_ -Domain $d })
         if ($relayIps.Count -gt 0) {
             $tcpOk = $false
             foreach ($rip in $relayIps) {
@@ -614,16 +700,21 @@ function Show-Diagnostics {
                 Write-Red ("    {0,-40} -> {1} (relay, TCP 443 FAILED)" -f $d, ($ips -join ', '))
             }
         } else {
-            Write-Yellow ("    {0,-40} -> {1} (direct Google IP)" -f $d, ($ips -join ', '))
+            Write-Yellow ("    {0,-40} -> {1} (direct)" -f $d, ($ips -join ', '))
         }
     }
 
     Write-Host ''
-    Write-Host '  Relay probes (TCP 443 + TLS/HTTP to cloudcode-pa.googleapis.com):'
+    Write-Host '  Relay probes (TCP 443 + TLS/HTTP):'
     foreach ($relay in $KnownRelays) {
         if (Test-TcpPort -Ip $relay) {
-            $probe = Invoke-CurlProbe -Domain 'cloudcode-pa.googleapis.com' -Ip $relay
-            Write-Host ("    {0,-16} TCP 443 OK     {1}" -f $relay, $probe)
+            $probeGoogle = Invoke-CurlProbe -Domain 'cloudcode-pa.googleapis.com' -Ip $relay
+            $probeChat   = Invoke-CurlProbe -Domain 'chatgpt.com' -Ip $relay
+            $probeClaude = Invoke-CurlProbe -Domain 'claude.ai' -Ip $relay
+            Write-Host ("    {0,-16} TCP 443 OK" -f $relay)
+            Write-Host ("      google : {0}" -f $probeGoogle)
+            Write-Host ("      chatgpt: {0}" -f $probeChat)
+            Write-Host ("      claude : {0}  (HTTP 403 is normal: Cloudflare challenge)" -f $probeClaude)
         } else {
             Write-Red ("    {0,-16} TCP 443 FAILED" -f $relay)
         }
@@ -641,8 +732,8 @@ function Show-Diagnostics {
 
     Write-Host ''
     Write-Host '  How to read this:'
-    Write-Host '    - "direct Google IP" means the traffic is NOT going through a relay and'
-    Write-Host '      Google will still answer 400 User location is not supported.'
+    Write-Host '    - "direct" means the traffic is NOT going through a relay and the service'
+    Write-Host '      will still answer 400/403 or a region page.'
     Write-Host '    - If domains resolve to relay IPs but TCP 443 fails, the relay is down here:'
     Write-Host '      switch to another variant.'
     Write-Host '    - Always restart the browser / Antigravity after changing variants.'
@@ -659,13 +750,16 @@ function Show-Menu {
     if ($Providers.Contains($stateKey)) { $stateLabel = $Providers[$stateKey].Label }
 
     Write-Host '=============================================================='
-    Write-Host '  AI REGION BYPASS  (Google "400 User location is not supported")'
+    Write-Host '  AI REGION BYPASS  (Google AI, ChatGPT, Claude, Grok, Copilot)'
     Write-Host '=============================================================='
     Write-Host ("  Current: {0}" -f $stateLabel)
     if (Test-ConfigOutdated -StateKey $stateKey) {
         Write-Yellow '  NOTE: active configuration was created by an older version and is missing new domains.'
         Write-Yellow '        Re-apply the same option from this menu to update it.'
     }
+    Write-Host ''
+    Write-Host '  Routed via relay: Google AI (Gemini/AI Studio), ChatGPT, Claude, Grok, Copilot.'
+    Write-Host '  MagicDNS variants also route Google sign-in/session hosts (needed for Gemini web).'
     Write-Host ''
     Write-Host '  Dynamic relay: Smart DNS over DoH + NRPT rules'
     foreach ($k in @('nrpt-pereval', 'nrpt-magicdns')) {

@@ -7,15 +7,16 @@
 
 **Тропа** — набор стратегий обхода DPI-блокировок и региональных ограничений для Windows.
 Проект вырос из [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) 1.10.4
-и дополняет классический `winws` слоем доступа к Google AI-сервисам (Gemini, AI Studio, Google Labs)
-из России.
+и дополняет классический `winws` слоем доступа к AI-сервисам (Google Gemini/AI Studio, ChatGPT,
+Claude, Grok, Microsoft Copilot) из России.
 
 > **Статус проекта:** `1.0.1` — ранняя альфа-версия (GitHub Pre-release). Основные сценарии проверены на Windows 11
 > (сборка 26200) и Windows PowerShell 5.1, но интерфейс, имена файлов, пункты меню и формат состояния
 > могут меняться до стабильного релиза. Используйте с осторожностью и держите резервные копии.
 
 > **Это не VPN.** Тропа не шифрует весь трафик и не меняет ваш IP. Она точечно обходит DPI-фильтрацию
-> (zapret/winws) и направляет только AI-домены Google через SmartDNS-релеи (TLS остаётся сквозным).
+> (zapret/winws) и направляет только AI-домены (Google, OpenAI, Anthropic, xAI, Copilot) через
+> SmartDNS-релеи (TLS остаётся сквозным).
 
 > **ИИ-агентам:** перед изменениями и публикацией на GitHub прочитайте [AGENTS.md](AGENTS.md) —
 > описание проекта, актуальное состояние и обязательный чек-лист обновления документации.
@@ -54,25 +55,34 @@
 ### 2. AI Region Bypass (новое в 1.0.0-alpha)
 
 - Пункт **`13. AI Region Bypass`** в меню `service.bat`.
-- **5 взаимоисключающих вариантов** маршрутизации AI-доменов Google:
+- **5 взаимоисключающих вариантов** маршрутизации AI-доменов (Google AI, ChatGPT, Claude, Grok,
+  Microsoft Copilot):
 
   | № | Вариант | Тип | Релей |
   |---|---|---|---|
   | 1 | NRPT + DoH: Pereval | динамический DNS | `144.31.159.229` (DE) |
-  | 2 | NRPT + DoH: MagicDNS (Gemini) | динамический DNS | `217.144.190.216` (DE) |
+  | 2 | NRPT + DoH: MagicDNS | динамический DNS | `217.144.190.216` (DE) |
   | 3 | Hosts: Pereval relay | статический hosts | `144.31.159.229` (DE) |
-  | 4 | Hosts: MagicDNS SE (Gemini) | статический hosts | `217.144.190.216` (DE) |
-  | 5 | Hosts: MagicDNS FI (Gemini) | статический hosts | `109.120.187.249` (FI) |
+  | 4 | Hosts: MagicDNS SE | статический hosts | `217.144.190.216` (DE) |
+  | 5 | Hosts: MagicDNS FI | статический hosts | `109.120.187.249` (FI) |
 
-- **39 базовых AI-доменов** (шлюзы Antigravity `cloudcode-pa` / `daily-cloudcode-pa` /
-  `generativelanguage` / `aicode`, Gemini web, AI Studio, Labs).
-- **+14 session/auth-доменов для MagicDNS-вариантов** (итого **53**): `accounts.google.com`,
-  `oauth2.googleapis.com`, `www.googleapis.com`, `firebaseinstallations.googleapis.com`,
-  `apis.google.com`, `ogs.google.com`, `people-pa.clients6.google.com`,
-  `peoplestack-pa.clients6.google.com`, `notifications-pa.googleapis.com`,
-  `assistantfrontend-pa.googleapis.com`, `lamssettings-pa.googleapis.com`,
-  `taskassist-pa.googleapis.com`, `play.google.com`, `s-aiplatform.googleapis.com`.
-  Это нужно, чтобы Google не привязывал сессию Gemini к российскому IP (ошибка `1060`).
+- **Домены маршрутизируются по сервисам** (проверены: заблокированы напрямую, работают через релей):
+  - **Google AI (39)** — шлюзы Antigravity `cloudcode-pa` / `daily-cloudcode-pa` /
+    `generativelanguage` / `aicode`, Gemini web, AI Studio, Labs;
+  - **ChatGPT / OpenAI (5)** — `chatgpt.com`, `auth.openai.com`, `api.openai.com`,
+    `platform.openai.com`, `cdn.platform.openai.com`;
+  - **Claude / Anthropic (5)** — `claude.ai`, `claude.com`, `anthropic.com`, `api.anthropic.com`,
+    `s-cdn.anthropic.com`;
+  - **Grok / xAI (3)** — `grok.com`, `x.ai`, `api.x.ai`;
+  - **Copilot (1)** — `copilot.microsoft.com`.
+- **+14 Google session/auth-доменов только для MagicDNS-вариантов**: `accounts.google.com`,
+  `oauth2.googleapis.com`, `www.googleapis.com` и др. — чтобы Google не привязывал сессию Gemini
+  к российскому IP (ошибка `1060`).
+- **Итого доменов:** MagicDNS-варианты — **67** (53 Google + 14 других сервисов), Pereval-варианты —
+  **53** (39 Google + 14 других сервисов).
+- **Работают и без обхода (напрямую, проверено в браузере):** Perplexity, DeepSeek, Mistral, Qwen,
+  Kimi, Poe, HuggingChat, Character.AI, You.com, Cohere, а также `x.com`, `openai.com`,
+  `oaistatic.com`, `oaiusercontent.com`. Meta AI релей не перенаправляет (не поддерживается).
 - **Диагностика** (пункт 6): показывает состояние, резолв ключевых доменов, доступность релеев и
   результат TLS/HTTP-проверки.
 - **Безопасный откат** (пункт 7): удаляет только созданные Тропой NRPT-правила (по комментарию
@@ -101,10 +111,10 @@
 3. Выберите **`1. Install Service`** и укажите стратегию
    **`general (FAKE TLS AUTO ALT PLUS v5).bat`**.
 4. Проверьте статус: **`3. Check Status`**; служба `zapret` должна быть `Running`.
-5. Для Gemini/AI Studio/Antigravity выберите **`13. AI Region Bypass`** и примените один из вариантов:
-   - начните с **`2. NRPT + DoH: MagicDNS (Gemini)`** или **`1. NRPT + DoH: Pereval`**;
+5. Для Gemini/ChatGPT/Claude/Grok выберите **`13. AI Region Bypass`** и примените один из вариантов:
+   - начните с **`2. NRPT + DoH: MagicDNS`** или **`1. NRPT + DoH: Pereval`**;
    - если браузер игнорирует NRPT из-за собственного Secure DNS (DoH) — используйте
-     **`4. Hosts: MagicDNS SE (Gemini)`** (рекомендуется для Gemini web) или другой Hosts-вариант;
+     **`4. Hosts: MagicDNS SE`** (рекомендуется для Gemini web) или другой Hosts-вариант;
    - после смены варианта полностью закройте и заново откройте браузер и Antigravity/CLI.
 6. Проверьте результат через **`13` → `6. Diagnostics`**.
 
@@ -188,21 +198,26 @@
 
 ### Проблема
 
-Google ограничивает Antigravity и Gemini по региону на нескольких уровнях:
+AI-сервисы ограничивают доступ по региону (с российского IP):
 
-| Уровень | Проявление | Решается Тропой? |
+| Сервис / уровень | Проявление | Решается Тропой? |
 |---|---|---|
-| Клиентская проверка Antigravity | «not eligible … not available in your location» | Нет (нужен патч клиента сообщества) |
-| Сетевая гео-проверка по IP | `400 User location is not supported`, `UNSUPPORTED_LOCATION` | **Да** — через релей |
-| Регион аккаунта Google | `1060`, `402`, «недоступно в вашем регионе» после входа | Частично: сессия через релей помогает, если дело в IP сессии; страна аккаунта не меняется |
-| Квоты / верификация | лимиты, `Verification Required` | Нет |
+| Google — сетевая гео-проверка | `400 User location is not supported`, `UNSUPPORTED_LOCATION` | **Да** — через релей |
+| Google — клиент Antigravity | «not eligible … not available in your location» | Нет (нужен патч клиента сообщества) |
+| Google — регион аккаунта | `1060`, `402`, «недоступно в вашем регионе» после входа | Частично: сессия через релей помогает, если дело в IP сессии; страна аккаунта не меняется |
+| ChatGPT / OpenAI | `403` на `chatgpt.com`, `auth.openai.com`, `api.openai.com`, `platform.openai.com` | **Да** — через релей |
+| Claude / Anthropic | переход на `app-unavailable-in-region` | **Да** — через релей (при первом входе возможен Cloudflare challenge) |
+| Grok / xAI | `403` на `grok.com`, `x.ai` | **Да** — через релей |
+| Microsoft Copilot | `403` на `copilot.microsoft.com` | **Да** — через релей |
+| Квоты / верификация аккаунта | лимиты, `Verification Required`, `402 Payment Required` | Нет |
 
 ### Как работает
 
 1. **NRPT + DoH.** Для доменов из списка Windows отправляет DNS-запросы на DoH-сервер провайдера
    (`free.pereval.top` или `dns.magicdns.ru`). Провайдер возвращает IP своего SNI-релея.
-   Клиент устанавливает TLS напрямую с реальным именем Google на этот IP; релей передаёт трафик по
-   SNI в Google. Сертификат остаётся подлинным (Google Trust Services), MITM нет.
+   Клиент устанавливает TLS напрямую с реальным именем сервиса (Google, OpenAI, Anthropic, xAI)
+   на этот IP; релей передаёт трафик по SNI дальше. Сертификат остаётся подлинным
+   (Google Trust Services / Cloudflare и т. п.), MITM нет.
 2. **Hosts.** Те же домены статически сопоставляются с IP выбранного релея в
    `%SystemRoot%\System32\drivers\etc\hosts` внутри блока:
    ```
@@ -220,14 +235,16 @@ Google ограничивает Antigravity и Gemini по региону на �
 После входа в аккаунт Gemini проверяет регион сессии. Если `gemini.google.com` идёт через релей, а
 `accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com` и RPC-хосты Gemini
 (`geminiweb-pa.clients6.google.com` и др.) — напрямую с российского IP, сайт отвечает
-«Gemini пока недоступен в вашем регионе (1060)». Поэтому MagicDNS-варианты (NRPT и Hosts) ведут все
-53 домена через один релей. Pereval-варианты используют 39 доменов: Pereval не подставляет релейные
-IP для session-хостов, а его общий релей Google чаще проверяет антибот-страницей.
+«Gemini пока недоступен в вашем регионе (1060)». Поэтому MagicDNS-варианты (NRPT и Hosts) ведут эти
+14 session-хостов вместе с Gemini. У Pereval-вариантов их нет: Pereval не подставляет релейные IP
+для session-хостов, а его общий релей Google чаще проверяет антибот-страницей. Домены других
+сервисов (ChatGPT, Claude, Grok, Copilot) маршрутизируются во всех вариантах одинаково.
 
 ### Диагностика и откат
 
-- **`13` → `6`** — состояние, резолв `cloudcode-pa`, `gemini`, `geminiweb-pa`, `accounts`, `oauth2`,
-  `www.googleapis`, `aistudio`, TCP 443 и TLS/HTTP-проба релеев.
+- **`13` → `6`** — состояние, резолв ключевых доменов Google (`cloudcode-pa`, `gemini`, `accounts`,
+  `aistudio`) и других сервисов (`chatgpt`, `claude`, `grok`, `x.ai`, `copilot`), TCP 443 и
+  TLS/HTTP-пробы релеев (google / chatgpt / claude).
 - **`13` → `7`** — удаление блока hosts, всех NRPT-правил с комментарием `zapret-ai-region/*` и
   добавленных Тропой DoH-записей; состояние сбрасывается в `disabled`.
 
@@ -319,6 +336,12 @@ Tropa/
 - **Antigravity.** Тропа не патчит клиент Antigravity (проверка `ineligible` / `license_required`).
   Для Antigravity может потребоваться дополнительный патч клиента сообщества; Тропа отвечает только
   за сетевой уровень (региональные шлюзы).
+- **Cloudflare challenge.** Claude (а иногда и другие сервисы на Cloudflare) при первом доступе через
+  релей может показать страницу challenge. Браузеры обычно проходят её автоматически; если не
+  проходит — попробуйте другой вариант (другой релей).
+- **Сервисы, работающие без обхода.** Perplexity, DeepSeek, Mistral, Qwen, Kimi, Poe, HuggingChat,
+  Character.AI, You.com, Cohere и `x.com` доступны напрямую из России и через релей не
+  маршрутизируются. Meta AI не поддерживается (релей его не перенаправляет).
 - **Ответственность.** Используйте в соответствии с законодательством вашей юрисдикции и условиями
   сервисов. Авторы не гарантируют работу сторонних сервисов и не несут ответственности за блокировки
   аккаунтов.
