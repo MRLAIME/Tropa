@@ -37,7 +37,8 @@ GitHub Copilot и др.), работающих с репозиторием **«�
 - **Дата обновления этого файла:** 2026-12-29.
 - **Ключевые возможности сейчас:**
   - служба Windows `zapret` (`winws.exe`) + менеджер `service.bat`; каноническая стратегия —
-    `general (FAKE TLS AUTO ALT PLUS v5).bat`;
+    `general (FAKE TLS AUTO ALT PLUS v5).bat`; QUIC-десинхронизация покрывает googlevideo
+    (видео YouTube и YT Music воспроизводятся — фикс от 2026-12-29);
   - AI Region Bypass (пункт `13` меню, 5 вариантов: NRPT+DoH и Hosts; покрывает Google AI,
     ChatGPT/OpenAI, Claude/Anthropic, Grok/xAI и Microsoft Copilot);
   - автоматические обновления из GitHub Releases (`utils/tropa-autoupdate.ps1`, задача

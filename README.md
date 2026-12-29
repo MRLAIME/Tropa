@@ -46,7 +46,8 @@ Claude, Grok, Microsoft Copilot) из России.
 - **Служба Windows `zapret`** с менеджером `service.bat`: установка/удаление, выбор стратегии,
   диагностика, автообновление списков, игровой фильтр, IPSet-фильтр.
 - **Каноническая стратегия:** `general (FAKE TLS AUTO ALT PLUS v5).bat` — расширенный набор
-  сегментов `winws` для TCP/QUIC, Discord, YouTube/Google, игрового UDP и диапазона 7000–7999.
+  сегментов `winws` для TCP/QUIC, Discord, YouTube/Google (QUIC-десинхронизация покрывает
+  googlevideo — воспроизведение видео YouTube и YT Music), игрового UDP и диапазона 7000–7999.
 - **Пользовательские списки:** расширенный `lists/list-general.txt` (Telegram, WhatsApp, 7TV/FFZ/BTTV,
   Hypixel, Ollama, Epic Games), обновлённый `lists/ipset-all.txt`, отдельный `lists/ipset-all-rematch.txt`.
 - **Гибкий игровой фильтр:** текущая конфигурация `utils/game_filter.enabled` — `mode=all`,
@@ -254,7 +255,7 @@ AI-сервисы ограничивают доступ по региону (с 
 
 | Файл | Назначение |
 |---|---|
-| `general (FAKE TLS AUTO ALT PLUS v5).bat` | **Каноническая стратегия Тропы.** PLUS + UDP-правило `7000-7999` для `54.115.192.0/19` (Rematch / AWS eu-north-1) с `stun.bin`, `ttl=7`, `repeats=10`, `cutoff=n4` |
+| `general (FAKE TLS AUTO ALT PLUS v5).bat` | **Каноническая стратегия Тропы.** PLUS + UDP-правило `7000-7999` для `54.115.192.0/19` (Rematch / AWS eu-north-1) с `stun.bin`, `ttl=7`, `repeats=10`, `cutoff=n4`; QUIC-десинхронизация покрывает googlevideo (видео YouTube/YT Music) |
 | `general (FAKE TLS AUTO ALT PLUS v2).bat` | Историческая копия, байт-в-байт совпадает с v5 |
 | `general (FAKE TLS AUTO ALT PLUS v3).bat` | PLUS + правила Epic Games + UDP 7000–7999 |
 | `general (FAKE TLS AUTO ALT PLUS).bat` | База семейства PLUS |
