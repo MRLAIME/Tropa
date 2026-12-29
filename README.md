@@ -357,6 +357,10 @@ Tropa/
 - `1.0.1` — автоматические обновления (тег `v1.0.1`, GitHub Pre-release).
 - `1.0.3` — текущий предрелиз: расширение AI Region Bypass (ChatGPT/Claude/Grok/Copilot) и фикс воспроизведения YouTube/YT Music (тег `v1.0.3`, GitHub Pre-release).
 
+> **Примечание.** Отдельный тег `v1.0.2` не выпускался — поддержка AI-сервисов
+> (ChatGPT, Claude, Grok, Copilot через релей; Perplexity, DeepSeek, Mistral напрямую)
+> вошла в состав `v1.0.3` вместе с фиксом YouTube/YT Music.
+
 Изменения перечислены в [CHANGELOG.md](CHANGELOG.md). Версия проекта (`VERSION`) независима от
 `LOCAL_VERSION=1.10.4` в `service.bat` — это версия унаследованного менеджера Flowseal.
 
