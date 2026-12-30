@@ -566,7 +566,7 @@ function Start-ZapretService {
         return $false
     }
     try {
-        Start-Service -Name 'zapret' -Force -ErrorAction Stop
+        Start-Service -Name 'zapret' -ErrorAction Stop
         Write-Log 'Start requested for the zapret service.'
     } catch {
         Write-Log ("Start-Service failed: {0}" -f $_.Exception.Message) 'ERROR'
@@ -965,6 +965,20 @@ function Invoke-UpdateFlow {
         return 1
     }
 
+    # 2b. make sure no winws.exe is left running: a standalone instance (or a
+    #     service that has not released its files yet) locks bin\winws.exe and
+    #     bin\cygwin1.dll, which makes the robocopy below fail (exit code 8/11).
+    $orphans = @(Get-WinwsProcesses)
+    if ($orphans.Count -gt 0) {
+        Write-Log ("Killing {0} leftover winws.exe process(es) before copy." -f $orphans.Count) 'WARN'
+        foreach ($p in $orphans) {
+            try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch {
+                Write-Log ("Kill winws failed: {0}" -f $_.Exception.Message) 'WARN'
+            }
+        }
+        Start-Sleep -Milliseconds 800
+    }
+
     # 3. backup
     $backupPath = New-InstallBackup -LocalVersion $localV
     if ([string]::IsNullOrWhiteSpace($backupPath)) {
@@ -1002,6 +1016,13 @@ function Invoke-UpdateFlow {
     }
     $extra = @('/XD') + $ExcludeDirs + @('/XF') + $copyExclude
     $rc = Invoke-Robocopy -Source $srcRoot -Destination $Root -ExtraArgs $extra
+    $copyAttempt = 1
+    while (-not (Test-RobocopyResult -Code $rc) -and $copyAttempt -lt 3) {
+        Write-Log ("File copy attempt {0} failed (robocopy exit {1}); retrying in 2 s." -f $copyAttempt, $rc) 'WARN'
+        Start-Sleep -Seconds 2
+        $rc = Invoke-Robocopy -Source $srcRoot -Destination $Root -ExtraArgs $extra
+        $copyAttempt++
+    }
     $copyOk = Test-RobocopyResult -Code $rc
     if (-not $copyOk) {
         Write-Log ("File copy failed, robocopy exit code {0}." -f $rc) 'ERROR'
