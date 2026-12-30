@@ -1,7 +1,7 @@
 # Тропа (Tropa)
 
 [![Status: Alpha](https://img.shields.io/badge/status-alpha-orange.svg)](#статус-проекта)
-[![Version](https://img.shields.io/badge/version-1.0.3-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.4-blue.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6.svg)](#требования)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE.txt)
 
@@ -10,7 +10,7 @@
 и дополняет классический `winws` слоем доступа к AI-сервисам (Google Gemini/AI Studio, ChatGPT,
 Claude, Grok, Microsoft Copilot) из России.
 
-> **Статус проекта:** `1.0.3` — ранняя альфа-версия (GitHub Pre-release). Основные сценарии проверены на Windows 11
+> **Статус проекта:** `1.0.4` — ранняя альфа-версия (GitHub Pre-release). Основные сценарии проверены на Windows 11
 > (сборка 26200) и Windows PowerShell 5.1, но интерфейс, имена файлов, пункты меню и формат состояния
 > могут меняться до стабильного релиза. Используйте с осторожностью и держите резервные копии.
 
@@ -98,7 +98,7 @@ Claude, Grok, Microsoft Copilot) из России.
 
 ### 3. Оформление проекта
 
-- `VERSION` — `1.0.3`; теги `v1.0.0-alpha`, `v1.0.1` и `v1.0.3` — предрелизы на GitHub.
+- `VERSION` — `1.0.4`; теги `v1.0.0-alpha`, `v1.0.1`, `v1.0.3` и `v1.0.4` — предрелизы на GitHub.
 - `CHANGELOG.md`, `NOTICE.md`, `LICENSE.txt` (MIT, с сохранением авторских прав bol-van и Flowseal).
 - `.gitignore` исключает локальные артефакты (`utils/ai-region.state`, резервную копию `hosts`,
   `.opencode/`, результаты тестов).
@@ -156,7 +156,7 @@ Claude, Grok, Microsoft Copilot) из России.
   и запускается **при старте Windows с задержкой 2 минуты** от имени **SYSTEM**
   (`RunLevel: Highest`, повторный запуск игнорируется, лимит — 30 минут).
 - Задача проверяет релизы репозитория **`MRLAIME/Tropa`** (включая предрелизы: последний релиз
-  `v1.0.3` — prerelease, сравниваются версии в формате SemVer, черновики игнорируются).
+  `v1.0.4` — prerelease, сравниваются версии в формате SemVer, черновики игнорируются).
 - Если доступна более новая версия, выполняется установка по шагам:
   1. снимок настроек и полная резервная копия в `%ProgramData%\Tropa\backups`
      (`backup-<версия>-<дата>.zip`, хранятся последние 3 копии);
@@ -186,7 +186,7 @@ Claude, Grok, Microsoft Copilot) из России.
   - включение/выключение пункта `6` также синхронизирует задачу при каждом запуске меню.
 - **Ограничения:**
   - обновления берутся только из релизов GitHub (`MRLAIME/Tropa`), другие источники не поддерживаются;
-  - сейчас это альфа-предрелиз (`1.0.3`), до стабильного возможны несовместимые изменения;
+  - сейчас это альфа-предрелиз (`1.0.4`), до стабильного возможны несовместимые изменения;
   - для проверки при старте Windows нужен доступ в сеть (при недоступности обновление
     откладывается до следующего запуска, служба не страдает);
   - архивы релизов не подписаны кодом — проверяются только SHA-256 и содержимое архива;
@@ -295,7 +295,7 @@ Tropa/
 │   └── test zapret.ps1                 # Тесты zapret
 ├── _diff_variants.py                   # Сравнение стратегий
 ├── _diff_out.txt                       # Результат сравнения
-├── VERSION                             # 1.0.3
+├── VERSION                             # 1.0.4
 ├── CHANGELOG.md
 ├── AGENTS.md                           # Инструкции для ИИ-агентов (обновлять перед публикацией)
 ├── .github/
@@ -355,7 +355,8 @@ Tropa/
 
 - `1.0.0-alpha` — первый альфа-выпуск (тег `v1.0.0-alpha`, GitHub Pre-release).
 - `1.0.1` — автоматические обновления (тег `v1.0.1`, GitHub Pre-release).
-- `1.0.3` — текущий предрелиз: расширение AI Region Bypass (ChatGPT/Claude/Grok/Copilot) и фикс воспроизведения YouTube/YT Music (тег `v1.0.3`, GitHub Pre-release).
+- `1.0.3` — расширение AI Region Bypass (ChatGPT/Claude/Grok/Copilot) и фикс воспроизведения YouTube/YT Music (тег `v1.0.3`, GitHub Pre-release).
+- `1.0.4` — текущий предрелиз: фикс автообновления — запуск службы `zapret` после установки обновления (тег `v1.0.4`, GitHub Pre-release).
 
 > **Примечание.** Отдельный тег `v1.0.2` не выпускался — поддержка AI-сервисов
 > (ChatGPT, Claude, Grok, Copilot через релей; Perplexity, DeepSeek, Mistral напрямую)
