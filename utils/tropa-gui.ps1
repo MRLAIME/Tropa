@@ -1,12 +1,13 @@
 <#
     Tropa visual interface (utils\tropa-gui.ps1)
 
-    WinForms dashboard for service.bat. Windows PowerShell 5.1, no external
-    modules. All visible text lives in utils\tropa-gui.strings.json (UTF-8),
-    so this script stays ASCII-only.
+    WinForms dashboard for Tropa. Windows PowerShell 5.1, no external modules.
+    All visible text lives in utils\tropa-gui.strings.json (UTF-8), so this
+    script stays ASCII-only.
 
-    Run through service.bat (it elevates and starts the GUI). The classic text
-    menu is still available: service.bat console
+    Run through tropa-gui.bat (it elevates and starts the GUI). Non-interactive
+    helpers live in utils\tropa-gui-actions.bat; service.bat keeps its original
+    classic terminal menu.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -32,6 +33,7 @@ try {
 
 $script:Paths = @{
     ServiceBat   = Join-Path $script:Root 'service.bat'
+    ActionsBat   = Join-Path $PSScriptRoot 'tropa-gui-actions.bat'
     Readme       = Join-Path $script:Root 'README.md'
     AiScript     = Join-Path $PSScriptRoot 'ai-region-bypass.ps1'
     AutoScript   = Join-Path $PSScriptRoot 'tropa-autoupdate.ps1'
@@ -2425,8 +2427,8 @@ function Get-EncodedCommandArgs {
 }
 
 function Get-BatArguments {
-    param([string]$Command)
-    return ('/d /c ""{0}" {1}"' -f $script:Paths.ServiceBat, $Command)
+    param([string]$Command, [string]$BatFile = $script:Paths.ActionsBat)
+    return ('/d /c ""{0}" {1}"' -f $BatFile, $Command)
 }
 
 function Get-PsScriptArguments {
@@ -2864,7 +2866,7 @@ exit 0
             }
             '^about-console$' {
                 try {
-                    Start-Process -FilePath 'cmd.exe' -ArgumentList ('/c ""{0}" admin console"' -f $script:Paths.ServiceBat) | Out-Null
+                    Start-Process -FilePath 'cmd.exe' -ArgumentList ('/c ""{0}" admin"' -f $script:Paths.ServiceBat) | Out-Null
                     Add-Log ($script:L.log.startedExternal -f $script:L.app.consoleButton) 'CMD'
                 } catch {
                     Add-Log ($script:L.log.exception -f $_.Exception.Message) 'ERR'
