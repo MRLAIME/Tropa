@@ -52,6 +52,8 @@ Claude, Grok, Microsoft Copilot) из России.
   Hypixel, Ollama, Epic Games), обновлённый `lists/ipset-all.txt`, отдельный `lists/ipset-all-rematch.txt`.
 - **Гибкий игровой фильтр:** текущая конфигурация `utils/game_filter.enabled` — `mode=all`,
   TCP/UDP `1024-65535` (значения попадают в командную строку службы при её установке).
+  IP-адреса серверов RustDesk (rendezvous и relay) исключены из игрового фильтра через
+  `lists/ipset-exclude.txt`, поэтому удалённый доступ RustDesk не десинхронизируется.
 
 ### 2. AI Region Bypass (новое в 1.0.0-alpha)
 
@@ -270,6 +272,10 @@ AI-сервисы ограничивают доступ по региону (с 
 - `lists/ipset-all.txt` — обновлённый IPSet; в конец добавлен `54.115.192.0/19`.
 - `lists/ipset-all-rematch.txt` — отдельный IPSet для UDP 7000–7999.
 - `lists/*-user.txt` — пользовательские списки (в репозитории — заготовки; заполняйте под себя).
+- `lists/ipset-exclude.txt` — исключение IP из игрового фильтра: локальные сети и сервера RustDesk
+  (`209.250.254.15/32` — rendezvous `rs-ny.rustdesk.com`, `51.75.205.165/32` — relay
+  `ovh-fr2.rustdesk.com`). Если IP сервера RustDesk изменится, добавьте новый в
+  `lists/ipset-exclude-user.txt`.
 - `lists/ipset-all.txt.backup` — резервная копия прежнего IPSet.
 
 > **Важно:** `service.bat` хранит выбранную стратегию и параметры фильтра в реестре службы при

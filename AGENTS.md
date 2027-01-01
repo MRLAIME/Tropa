@@ -34,13 +34,15 @@ GitHub Copilot и др.), работающих с репозиторием **«�
   службы `zapret` после установки обновления (без `-Force`, добивание winws, повтор robocopy)».
 - **Предыдущий релиз:** `v1.0.3` — GitHub Pre-release, 2026-12-29 — «расширение AI Region Bypass
   (ChatGPT/Claude/Grok/Copilot) и фикс воспроизведения YouTube/YT Music».
-- **Дата обновления этого файла:** 2026-12-31.
+- **Дата обновления этого файла:** 2027-01-01.
 - **Ключевые возможности сейчас:**
   - служба Windows `zapret` (`winws.exe`) + менеджер `service.bat`; каноническая стратегия —
     `general (FAKE TLS AUTO ALT PLUS v5).bat`; QUIC-десинхронизация покрывает googlevideo
     (видео YouTube и YT Music воспроизводятся — фикс от 2026-12-29);
   - AI Region Bypass (пункт `13` меню, 5 вариантов: NRPT+DoH и Hosts; покрывает Google AI,
     ChatGPT/OpenAI, Claude/Anthropic, Grok/xAI и Microsoft Copilot);
+  - RustDesk: IP-адреса серверов rendezvous/relay в `lists/ipset-exclude.txt` — игровой фильтр
+    не десинхронизирует трафик RustDesk (порты 21115–21119);
   - автоматические обновления из GitHub Releases (`utils/tropa-autoupdate.ps1`, задача
     `Tropa Auto-Update`, пункты `6` и `10` меню `service.bat`);
   - игровой фильтр, IPSet-фильтр, пользовательские списки `lists/*-user.txt`.
