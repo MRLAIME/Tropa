@@ -36,6 +36,11 @@ GitHub Copilot и др.), работающих с репозиторием **«�
   (ChatGPT/Claude/Grok/Copilot) и фикс воспроизведения YouTube/YT Music».
 - **Дата обновления этого файла:** 2027-01-01.
 - **Ключевые возможности сейчас:**
+  - визуальный интерфейс «Тропа» (`utils/tropa-gui.ps1`, WinForms на PS 5.1, тёмная тема, 11
+    экранов: панель управления, служба, игровой и IPSet-фильтры, автообновление, AI Region Bypass,
+    диагностика, замена фейков, тесты, журнал, о программе) — запускается по умолчанию из
+    `service.bat`; `service.bat console` открывает классическое меню; строки UI — в
+    `utils/tropa-gui.strings.json` (UTF-8);
   - служба Windows `zapret` (`winws.exe`) + менеджер `service.bat`; каноническая стратегия —
     `general (FAKE TLS AUTO ALT PLUS v5).bat`; QUIC-десинхронизация покрывает googlevideo
     (видео YouTube и YT Music воспроизводятся — фикс от 2026-12-29);
@@ -53,12 +58,14 @@ GitHub Copilot и др.), работающих с репозиторием **«�
 
 | Путь | Назначение |
 |---|---|
-| `service.bat` | Менеджер службы `zapret`. Пункты: `1` установка службы, `2` удаление, `3` статус, `4` игровой фильтр, `5` IPSet-фильтр, `6` автопроверка обновлений (вкл/выкл), `7` фейки, `8` IPSet-список, `9` hosts, `10` проверка обновлений, `11` диагностика, `12` тесты, `13` AI Region Bypass, `0` выход. `LOCAL_VERSION=1.10.4` — версия унаследованного менеджера Flowseal, **не версия проекта**. |
+| `service.bat` | Менеджер службы `zapret`. По умолчанию запускает визуальный интерфейс (`utils/tropa-gui.ps1`), `service.bat console` — классическое меню. Пункты: `1` установка службы, `2` удаление, `3` статус, `4` игровой фильтр, `5` IPSet-фильтр, `6` автопроверка обновлений (вкл/выкл), `7` фейки, `8` IPSet-список, `9` hosts, `10` проверка обновлений, `11` диагностика, `12` тесты, `13` AI Region Bypass, `0` выход. Неинтерактивные команды для GUI: `install_strategy <файл>`, `remove_services`, `ipset_update_ext`, `hosts_update_ext`. `LOCAL_VERSION=1.10.4` — версия унаследованного менеджера Flowseal, **не версия проекта**. |
+| `utils/tropa-gui.ps1` | Визуальный интерфейс (WinForms, PS 5.1, ASCII-only, без внешних модулей): все пункты меню, фоновые операции, журнал, тёмная тема. Запуск: `service.bat` или напрямую; для проверки без прав администратора — `TROPA_GUI_ALLOW_NONADMIN=1`. |
+| `utils/tropa-gui.strings.json` | Все видимые строки интерфейса (UTF-8): ключи `$script:L.*` должны существовать в JSON. |
 | `general*.bat` | Стратегии `winws` (каноническая — `general (FAKE TLS AUTO ALT PLUS v5).bat`). |
 | `bin/` | Бинарники: `winws.exe`, WinDivert, `cygwin1.dll`, фейковые payload-ы. |
 | `lists/` | `list-general.txt`, `list-google.txt`, `ipset-all.txt`, `ipset-all-rematch.txt`, исключения, `*-user.txt` (шаблоны пользовательских списков), `ipset-all.txt.backup`. |
 | `utils/tropa-autoupdate.ps1` | Автообновление из GitHub Releases (PS 5.1, ASCII, без внешних модулей). |
-| `utils/ai-region-bypass.ps1` | AI Region Bypass + неинтерактивные действия (`-Action status/disable/apply`, `-Quiet`). |
+| `utils/ai-region-bypass.ps1` | AI Region Bypass + неинтерактивные действия (`-Action status/disable/apply/diagnostics`, `-Quiet`). |
 | `utils/game_filter.enabled`, `utils/targets.txt`, `utils/check_updates.enabled` | Пользовательские настройки/флаги (шаблоны в репозитории). |
 | `utils/ai-region.state`, `utils/ai-region.hosts.backup`, `utils/test results/` | Локальное состояние (не коммитится). |
 | `README.md`, `CHANGELOG.md`, `VERSION` | Документация, история изменений, версия. |
@@ -72,8 +79,9 @@ GitHub Copilot и др.), работающих с репозиторием **«�
   конструкций из PS 7.
 - **`.ps1` — только ASCII** (все байты < 128), без BOM: консоль Windows может быть в cp866/cp1251.
   Сообщения и комментарии в скриптах — на английском.
-- **Переводы строк:** `service.bat` и прочие `.bat` — CRLF; `README.md`, `CHANGELOG.md`, `.ps1` —
-  LF. `.gitattributes` в репозитории нет, `core.autocrlf=false` — байты сохраняются как есть.
+- **Переводы строк:** `service.bat` и прочие `.bat` — CRLF; `README.md`, `CHANGELOG.md`, `.ps1` и
+  `.json` — LF. `.gitattributes` в репозитории нет, `core.autocrlf=false` — байты сохраняются как
+  есть.
 - **`VERSION`** — ровно `X.Y.Z` (или `X.Y.Z-suffix`), без префикса `v`, с переводом строки.
   Значение обязано совпадать с тегом релиза без `v` (`vX.Y.Z` ↔ `X.Y.Z`): это проверяет
   автообновитель при установке zipball.
@@ -91,7 +99,18 @@ GitHub Copilot и др.), работающих с репозиторием **«�
   - откат при любой ошибке с восстановлением службы и AI-обхода;
   - задача `Tropa Auto-Update` (SYSTEM, старт Windows + 2 мин) — действия `install-task`/`remove-task`.
 - **`service.bat`:** нумерация пунктов меню `0–12` сохранена для совместимости; `13` — AI Region
-  Bypass. При изменении меню обновите таблицу в `README.md`.
+  Bypass. При изменении меню обновите таблицу в `README.md` и визуальный интерфейс
+  (`utils/tropa-gui.ps1` + `utils/tropa-gui.strings.json`). Не переименовывать внешние команды,
+  которыми пользуется GUI: `install_strategy`, `remove_services`, `ipset_update_ext`,
+  `hosts_update_ext`.
+- **Визуальный интерфейс (`utils/tropa-gui.ps1`):**
+  - скрипт `.ps1` — ASCII-only; вся кириллица и пользовательские сообщения только в
+    `utils/tropa-gui.strings.json` (UTF-8, LF); после правок проверяйте, что все ссылки
+    `$script:L.*` разрешаются, а JSON валиден;
+  - долгие операции — только через `Start-BgTask` (внешние `service.bat`/`utils/*.ps1`), не
+    блокировать UI; завершение — `Complete-TaskAction`;
+  - опасные операции требуют `Test-MutateAllowed` и `Confirm-Dialog`;
+  - проверка без прав администратора: `TROPA_GUI_ALLOW_NONADMIN=1` (только просмотр и диалоги).
 - **Документация и релизные заметки — на русском.**
 
 ## 5. Что сделать после изменений и ПЕРЕД загрузкой на GitHub
@@ -142,8 +161,15 @@ $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Res
 # ASCII-контроль .ps1 (должно быть 0)
 ([System.IO.File]::ReadAllBytes((Resolve-Path 'utils\tropa-autoupdate.ps1').Path) | Where-Object { $_ -gt 127 }).Count
 
+# Проверка GUI: синтаксис, ASCII, JSON строк, запуск без прав администратора
+$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'utils\tropa-gui.ps1'), [ref]$null, [ref]$e); $e
+([System.IO.File]::ReadAllBytes((Resolve-Path 'utils\tropa-gui.ps1').Path) | Where-Object { $_ -gt 127 }).Count
+(Get-Content 'utils\tropa-gui.strings.json' -Raw -Encoding UTF8) | ConvertFrom-Json | Out-Null
+$env:TROPA_GUI_ALLOW_NONADMIN = '1'; powershell -NoProfile -ExecutionPolicy Bypass -File utils\tropa-gui.ps1
+
 # Безопасные прогоны (без прав администратора ничего не меняют)
 powershell -NoProfile -ExecutionPolicy Bypass -File utils\tropa-autoupdate.ps1 -Action status
 powershell -NoProfile -ExecutionPolicy Bypass -File utils\tropa-autoupdate.ps1 -Action check -Quiet
 powershell -NoProfile -ExecutionPolicy Bypass -File utils\tropa-autoupdate.ps1 -Action install -Force -DryRun
+powershell -NoProfile -ExecutionPolicy Bypass -File utils\ai-region-bypass.ps1 -Action status
 ```

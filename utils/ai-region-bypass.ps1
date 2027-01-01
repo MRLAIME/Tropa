@@ -23,14 +23,15 @@
     Tested with Windows PowerShell 5.1. Requires administrator rights.
 
     Non-interactive actions (used by utils/tropa-autoupdate.ps1 and service.bat):
-      -Action status   print the current state key (no admin required)
-      -Action disable  remove the active bypass (admin required)
+      -Action status       print the current state key (no admin required)
+      -Action disable      remove the active bypass (admin required)
       -Action apply -Key <provider>  reapply a variant (admin required)
-      -Action menu     the interactive menu below (default)
+      -Action diagnostics  print diagnostics without the interactive menu
+      -Action menu         the interactive menu below (default)
 #>
 
 param(
-  [ValidateSet('menu','status','apply','disable')]
+  [ValidateSet('menu','status','apply','disable','diagnostics')]
   [string]$Action = 'menu',
   [string]$Key,
   [switch]$Quiet
@@ -849,6 +850,10 @@ switch ($Action) {
         }
         if (Invoke-Apply -Key $Key) { exit 0 }
         exit 1
+    }
+    'diagnostics' {
+        Show-Diagnostics
+        exit 0
     }
     default {
         Start-Main

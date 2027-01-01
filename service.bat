@@ -32,6 +32,17 @@ if "%~1"=="load_user_lists" (
     exit /b
 )
 
+:: Non-interactive commands used by the visual interface (utils\tropa-gui.ps1).
+if "%~1"=="install_strategy" goto :install_strategy_external
+if "%~1"=="remove_services" goto :remove_services_ext
+if "%~1"=="ipset_update_ext" goto :ipset_update_ext
+if "%~1"=="hosts_update_ext" goto :hosts_update_ext
+
+:: GUI is the default interactive mode; "console" keeps the classic text menu.
+set "TROPA_UI_MODE=gui"
+if /i "%~1"=="console" set "TROPA_UI_MODE=console"
+if /i "%~1"=="admin" if /i "%~2"=="console" set "TROPA_UI_MODE=console"
+
 if "%1"=="admin" (
     call :check_command chcp
     call :check_command find
@@ -46,7 +57,7 @@ if "%1"=="admin" (
     call :check_command powershell
 
     echo Requesting admin rights...
-    powershell -NoProfile -Command "Start-Process 'cmd.exe' -ArgumentList '/c \"\"%~f0\" admin\"' -Verb RunAs"
+    powershell -NoProfile -Command "Start-Process 'cmd.exe' -ArgumentList '/c \"\"%~f0\" admin %TROPA_UI_MODE%\"' -Verb RunAs"
     exit
 )
 
@@ -57,6 +68,15 @@ if exist "%~dp0utils\check_updates.enabled" (
     if errorlevel 1 (
         echo Auto-update flag is set but the scheduled task is missing, registering it...
         powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0utils\tropa-autoupdate.ps1" -Action install-task -Quiet
+    )
+)
+
+:: Visual interface (default). Falls back to the text menu when the GUI file
+:: is missing or when started as "service.bat console".
+if /i "%TROPA_UI_MODE%"=="gui" (
+    if exist "%~dp0utils\tropa-gui.ps1" (
+        start "" powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0utils\tropa-gui.ps1"
+        exit /b
     )
 )
 
@@ -238,15 +258,132 @@ pause
 goto menu
 
 
+:: NON-INTERACTIVE HELPERS (GUI) =======
+:remove_services_ext
+setlocal EnableDelayedExpansion
+set "SRVCNAME=zapret"
+sc query "!SRVCNAME!" >nul 2>&1
+if !errorlevel!==0 (
+    net stop "!SRVCNAME!" >nul 2>&1
+    sc delete "!SRVCNAME!" >nul 2>&1
+)
+tasklist /FI "IMAGENAME eq winws.exe" | find /I "winws.exe" >nul
+if !errorlevel!==0 taskkill /IM winws.exe /F >nul 2>&1
+sc query "WinDivert" >nul 2>&1
+if !errorlevel!==0 (
+    net stop "WinDivert" >nul 2>&1
+    sc delete "WinDivert" >nul 2>&1
+)
+net stop "WinDivert14" >nul 2>&1
+sc delete "WinDivert14" >nul 2>&1
+exit /b 0
+
+
+:ipset_update_ext
+setlocal EnableDelayedExpansion
+set "listFile=%~dp0lists\ipset-all.txt"
+set "tmpFile=%~dp0lists\ipset-all.txt.tmp"
+set "url=https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt"
+
+if not exist "%~dp0lists" mkdir "%~dp0lists" >nul 2>&1
+if exist "!tmpFile!" del /f /q "!tmpFile!" >nul 2>&1
+
+if exist "%SystemRoot%\System32\curl.exe" (
+    curl --version | find "libcurl/7" >nul
+    if !errorlevel!==0 (
+        curl --ssl-no-revoke -L -f -s -o "!tmpFile!" "%url%"
+    ) else (
+        curl --ssl-revoke-best-effort -L -f -s -o "!tmpFile!" "%url%"
+    )
+) else (
+    powershell -NoProfile -Command "$url = '%url%'; $out = '!tmpFile!'; try { $res = Invoke-WebRequest -Uri $url -TimeoutSec 15 -UseBasicParsing; if ($res.StatusCode -eq 200) { [IO.File]::WriteAllText($out, $res.Content); exit 0 } else { exit 1 } } catch { exit 1 }"
+)
+
+if errorlevel 1 (
+    if exist "!tmpFile!" del /f /q "!tmpFile!" >nul 2>&1
+    exit /b 1
+)
+if not exist "!tmpFile!" exit /b 1
+for %%A in ("!tmpFile!") do if %%~zA LSS 64 (
+    del /f /q "!tmpFile!" >nul 2>&1
+    exit /b 1
+)
+move /y "!tmpFile!" "!listFile!" >nul
+if errorlevel 1 exit /b 1
+exit /b 0
+
+
+:hosts_update_ext
+setlocal EnableDelayedExpansion
+set "hostsFile=%SystemRoot%\System32\drivers\etc\hosts"
+set "hostsUrl=https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/hosts"
+set "tempFile=%TEMP%\zapret_hosts.txt"
+set "needsUpdate=0"
+set "cacheBuster=%RANDOM%%RANDOM%%RANDOM%"
+set "requestUrl=%hostsUrl%?t=%cacheBuster%"
+
+if exist "%tempFile%" del /f /q "%tempFile%" >nul 2>&1
+
+if exist "%SystemRoot%\System32\curl.exe" (
+    curl -L -s -f -o "%tempFile%" "%requestUrl%"
+) else (
+    powershell -NoProfile -Command "$url = '%requestUrl%'; $out = '%tempFile%'; try { $res = Invoke-WebRequest -Uri $url -TimeoutSec 15 -UseBasicParsing; if ($res.StatusCode -eq 200) { [IO.File]::WriteAllText($out, $res.Content); exit 0 } else { exit 1 } } catch { exit 1 }"
+)
+
+if errorlevel 1 (
+    if exist "%tempFile%" del /f /q "%tempFile%" >nul 2>&1
+    exit /b 1
+)
+if not exist "%tempFile%" exit /b 1
+
+set "firstLine="
+set "lastLine="
+for /f "usebackq delims=" %%a in ("%tempFile%") do (
+    if not defined firstLine set "firstLine=%%a"
+    set "lastLine=%%a"
+)
+if not defined firstLine (
+    del /f /q "%tempFile%" >nul 2>&1
+    exit /b 1
+)
+
+findstr /C:"!firstLine!" "%hostsFile%" >nul 2>&1
+if !errorlevel! neq 0 set "needsUpdate=1"
+findstr /C:"!lastLine!" "%hostsFile%" >nul 2>&1
+if !errorlevel! neq 0 set "needsUpdate=1"
+
+if "!needsUpdate!"=="1" (
+    start "" notepad "%tempFile%"
+    start "" explorer /select,"%hostsFile%"
+    exit /b 2
+)
+
+if exist "%tempFile%" del /f /q "%tempFile%" >nul 2>&1
+exit /b 0
+
+
 :: INSTALL =============================
+:install_strategy_external
+setlocal EnableDelayedExpansion
+if exist "%~dp0%~2" goto install_strategy_ok
+echo [ERROR] Strategy file not found: %~2
+exit /b 2
+:install_strategy_ok
+call :load_user_lists
+set "GUI_STRATEGY=%~2"
+goto service_install
+
 :service_install
-cls
+if not defined GUI_STRATEGY cls
 chcp 437 > nul
 
 :: Main
 cd /d "%~dp0"
 set "BIN_PATH=%~dp0bin\"
 set "LISTS_PATH=%~dp0lists\"
+call :game_switch_status
+
+if defined GUI_STRATEGY goto install_parse
 
 :: Searching for .bat files in current folder, except files that start with "service"
 echo Pick one of the options:
@@ -273,6 +410,11 @@ if "!choice!"=="0" (
 )
 
 set "selectedFile=!file%choice%!"
+
+:install_parse
+if not defined GUI_STRATEGY goto install_parse_selected
+set "selectedFile=%GUI_STRATEGY%"
+:install_parse_selected
 if not defined selectedFile (
     echo Invalid choice, exiting...
     pause
@@ -369,11 +511,20 @@ sc delete %SRVCNAME% >nul 2>&1
 sc create %SRVCNAME% binPath= "\"%BIN_PATH%winws.exe\" !ARGS!" DisplayName= "zapret" start= auto
 sc description %SRVCNAME% "Zapret DPI bypass software"
 sc start %SRVCNAME%
+set "INSTALL_RC=!errorlevel!"
+if defined GUI_STRATEGY goto install_set_filename
 for %%F in ("!file%choice%!") do (
     set "filename=%%~nF"
 )
+goto install_write_registry
+:install_set_filename
+for %%F in ("!GUI_STRATEGY!") do (
+    set "filename=%%~nF"
+)
+:install_write_registry
 reg add "HKLM\System\CurrentControlSet\Services\zapret" /v zapret-discord-youtube /t REG_SZ /d "!filename!" /f
 
+if defined GUI_STRATEGY exit /b !INSTALL_RC!
 pause
 goto menu
 
