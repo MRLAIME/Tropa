@@ -34,13 +34,13 @@ GitHub Copilot и др.), работающих с репозиторием **«�
   службы `zapret` после установки обновления (без `-Force`, добивание winws, повтор robocopy)».
 - **Предыдущий релиз:** `v1.0.3` — GitHub Pre-release, 2026-12-29 — «расширение AI Region Bypass
   (ChatGPT/Claude/Grok/Copilot) и фикс воспроизведения YouTube/YT Music».
-- **Дата обновления этого файла:** 2027-01-01.
+- **Дата обновления этого файла:** 2027-01-02.
 - **Ключевые возможности сейчас:**
-  - визуальный интерфейс «Тропа» (`tropa-gui.bat` + `utils/tropa-gui.ps1`, WinForms на PS 5.1,
-    тёмная тема, 11 экранов: панель управления, служба, игровой и IPSet-фильтры, автообновление,
-    AI Region Bypass, диагностика, замена фейков, тесты, журнал, о программе) — отдельный
-    графический файл, не встраивается в `service.bat`; строки UI — в `utils/tropa-gui.strings.json`
-    (UTF-8);
+  - визуальный интерфейс «Тропа» (`tropa-gui.bat` + локальный HTTP-сервер `utils/tropa-gui.ps1`
+    + веб-интерфейс `utils/gui/*` на PS 5.1, тёмная адаптивная тема, 11 экранов: панель
+    управления, служба, игровой и IPSet-фильтры, автообновление, AI Region Bypass, диагностика,
+    замена фейков, тесты, журнал, о программе) — открывается в браузере, не встраивается в
+    `service.bat`; строки UI — в `utils/tropa-gui.strings.json` (UTF-8);
   - служба Windows `zapret` (`winws.exe`) + неизменённый менеджер `service.bat` (терминальное
     меню); каноническая стратегия —
     `general (FAKE TLS AUTO ALT PLUS v5).bat`; QUIC-десинхронизация покрывает googlevideo
@@ -61,8 +61,9 @@ GitHub Copilot и др.), работающих с репозиторием **«�
 |---|---|
 | `service.bat` | Менеджер службы `zapret` с терминальным меню (без изменений относительно Flowseal 1.10.4, кроме добавленного пункта 13). Пункты: `1` установка службы, `2` удаление, `3` статус, `4` игровой фильтр, `5` IPSet-фильтр, `6` автопроверка обновлений (вкл/выкл), `7` фейки, `8` IPSet-список, `9` hosts, `10` проверка обновлений, `11` диагностика, `12` тесты, `13` AI Region Bypass, `0` выход. `LOCAL_VERSION=1.10.4` — версия унаследованного менеджера Flowseal, **не версия проекта**. |
 | `tropa-gui.bat` | Лаунчер визуального интерфейса (в корне): запрашивает UAC, создаёт шаблоны пользовательских списков и запускает `utils/tropa-gui.ps1`. |
-| `utils/tropa-gui.ps1` | Визуальный интерфейс (WinForms, PS 5.1, ASCII-only, без внешних модулей): все пункты меню, фоновые операции, журнал, тёмная тема. Запуск: `tropa-gui.bat`; для проверки без прав администратора — `TROPA_GUI_ALLOW_NONADMIN=1`. |
-| `utils/tropa-gui.strings.json` | Все видимые строки интерфейса (UTF-8): ключи `$script:L.*` должны существовать в JSON. |
+| `utils/tropa-gui.ps1` | Локальный HTTP-сервер интерфейса (PS 5.1, ASCII-only, без внешних модулей): статика `utils/gui`, JSON API `/api/*`, проверка `Host`/`Origin`/токена, CSP, idle-timeout 30 мин, остановка по `/api/bye`. Запуск: `tropa-gui.bat`; `TROPA_GUI_PORT` — порт, `TROPA_GUI_NO_BROWSER=1` — без браузера, `TROPA_GUI_ALLOW_NONADMIN=1` — read-only preview без UAC. |
+| `utils/gui/` | Фронтенд веб-интерфейса: `index.html` (шаблон с `{{TROPA_TOKEN}}`), `app.css`, `app.js` (ядро: токен, API, роутер, модалки, тосты, журнал), `pages.js` (dashboard, service, game, ipset, autoupdate, ai), `pages-tools.js` (diagnostics, fakes, tests, log, about), `favicon.svg`. LF, UTF-8, без внешних CDN и инлайн-скриптов/стилей. |
+| `utils/tropa-gui.strings.json` | Все видимые строки интерфейса (UTF-8, LF): ключи `$script:L.*` (сервер) и `L.section.key` (фронтенд) должны существовать в JSON. |
 | `utils/tropa-gui-actions.bat` | Неинтерактивные операции для GUI (ASCII, CRLF): `install_strategy <файл>`, `remove_services`, `ipset_update_ext`, `hosts_update_ext`, `load_user_lists`. `service.bat` не изменяется. |
 | `general*.bat` | Стратегии `winws` (каноническая — `general (FAKE TLS AUTO ALT PLUS v5).bat`). |
 | `bin/` | Бинарники: `winws.exe`, WinDivert, `cygwin1.dll`, фейковые payload-ы. |
@@ -82,9 +83,9 @@ GitHub Copilot и др.), работающих с репозиторием **«�
   конструкций из PS 7.
 - **`.ps1` — только ASCII** (все байты < 128), без BOM: консоль Windows может быть в cp866/cp1251.
   Сообщения и комментарии в скриптах — на английском.
-- **Переводы строк:** `service.bat` и прочие `.bat` — CRLF; `README.md`, `CHANGELOG.md`, `.ps1` и
-  `.json` — LF. `.gitattributes` в репозитории нет, `core.autocrlf=false` — байты сохраняются как
-  есть.
+- **Переводы строк:** `service.bat` и прочие `.bat` — CRLF; `README.md`, `CHANGELOG.md`, `.ps1`,
+  `.json` и `utils/gui/*` — LF. `.gitattributes` в репозитории нет, `core.autocrlf=false` — байты
+  сохраняются как есть.
 - **`VERSION`** — ровно `X.Y.Z` (или `X.Y.Z-suffix`), без префикса `v`, с переводом строки.
   Значение обязано совпадать с тегом релиза без `v` (`vX.Y.Z` ↔ `X.Y.Z`): это проверяет
   автообновитель при установке zipball.
@@ -105,19 +106,29 @@ GitHub Copilot и др.), работающих с репозиторием **«�
   Bypass. Не встраивать в `service.bat` GUI-режим и неинтерактивные команды — интерфейс отдельный
   (`tropa-gui.bat`). При изменении меню `service.bat` обновите таблицу в `README.md` и визуальный
   интерфейс (`utils/tropa-gui.ps1` + `utils/tropa-gui.strings.json`).
-- **Визуальный интерфейс (`tropa-gui.bat`, `utils/tropa-gui.ps1`):**
+- **Визуальный интерфейс (`tropa-gui.bat`, `utils/tropa-gui.ps1`, `utils/gui/*`):**
   - запускается отдельным файлом `tropa-gui.bat` (UAC); `service.bat` остаётся терминальным
     менеджером и не изменяется;
   - неинтерактивные операции выполняет `utils/tropa-gui-actions.bat` (ASCII, CRLF): не
     переименовывать команды `install_strategy`, `remove_services`, `ipset_update_ext`,
     `hosts_update_ext`, `load_user_lists`;
+  - `utils/tropa-gui.ps1` — локальный HTTP-сервер (`TcpListener` на `127.0.0.1`, случайный порт)
+    и JSON API: `GET /api/strings|bootstrap|state`, `POST /api/action`, `POST /api/hello|ping|bye`.
+    Безопасность: проверка заголовка `Host` (`127.0.0.1:<порт>`/`localhost:<порт>`), проверка
+    `Origin` на POST, одноразовый токен сессии в `<meta name="tropa-token">` + заголовок
+    `X-Tropa-Token` для `/api/*`, CSP без инлайн-скриптов/стилей, `Cache-Control: no-store`;
+  - `/api/bye` даёт grace ~5 с и завершает сервер; idle-timeout 30 мин; `TROPA_GUI_PORT` фиксирует
+    порт, `TROPA_GUI_NO_BROWSER=1` отключает открытие браузера;
   - скрипт `.ps1` — ASCII-only; вся кириллица и пользовательские сообщения только в
-    `utils/tropa-gui.strings.json` (UTF-8, LF); после правок проверяйте, что все ссылки
-    `$script:L.*` разрешаются, а JSON валиден;
-  - долгие операции — только через `Start-BgTask` (внешние `utils\tropa-gui-actions.bat` и
-    `utils\*.ps1`), не блокировать UI; завершение — `Complete-TaskAction`;
-  - опасные операции требуют `Test-MutateAllowed` и `Confirm-Dialog`;
-  - проверка без прав администратора: `TROPA_GUI_ALLOW_NONADMIN=1` (только просмотр и диалоги).
+    `utils/tropa-gui.strings.json` (UTF-8, LF) и `utils/gui/*`; после правок проверяйте, что все
+    ключи `$script:L.*` и `L.section.key` разрешаются, JSON валиден, а JS проходит `node --check`;
+  - мутирующие действия перечислены в `$script:MutationActions`; в read-only preview
+    (`TROPA_GUI_ALLOW_NONADMIN=1`) они возвращают HTTP 200 `{ok:false, code:403}` и показываются
+    фронтендом как алерт «Нужны права администратора»;
+  - фронтенд: CSP запрещает inline `style=` в HTML/JS (CSSOM-свойства допустимы); в `index.html`
+    подключены `pages.js` и `pages-tools.js` перед `app.js`; `panel()` в `pages*.js` безопасно
+    обрабатывает пустой `bodyHtml`; роутинг — hash (`#/dashboard`, `#/service`, ...), авто-refresh
+    state — раз в 20 с (только visible и не busy), ping — раз в 15 с.
 - **Документация и релизные заметки — на русском.**
 
 ## 5. Что сделать после изменений и ПЕРЕД загрузкой на GitHub
@@ -168,14 +179,15 @@ $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Res
 # ASCII-контроль .ps1 (должно быть 0)
 ([System.IO.File]::ReadAllBytes((Resolve-Path 'utils\tropa-autoupdate.ps1').Path) | Where-Object { $_ -gt 127 }).Count
 
-# Проверка GUI: синтаксис, ASCII, JSON строк, CRLF/ASCII .bat, запуск без прав администратора
+# Проверка GUI: синтаксис, ASCII, JSON строк, CRLF/ASCII .bat, JS, запуск без прав администратора
 $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'utils\tropa-gui.ps1'), [ref]$null, [ref]$e); $e
 ([System.IO.File]::ReadAllBytes((Resolve-Path 'utils\tropa-gui.ps1').Path) | Where-Object { $_ -gt 127 }).Count
 (Get-Content 'utils\tropa-gui.strings.json' -Raw -Encoding UTF8) | ConvertFrom-Json | Out-Null
+Get-ChildItem 'utils\gui\*.js' | ForEach-Object { node --check $_.FullName; "{0}: {1}" -f $_.Name, $(if ($LASTEXITCODE -eq 0) { 'OK' } else { 'FAIL' }) }
 foreach ($f in @('tropa-gui.bat','utils\tropa-gui-actions.bat')) {
   $t = [IO.File]::ReadAllText((Resolve-Path $f).Path); "{0}: LF-only={1} nonascii={2}" -f $f, ([regex]::Matches($t, '(?<!\r)\n').Count), (@([IO.File]::ReadAllBytes((Resolve-Path $f).Path) | Where-Object { $_ -gt 127 }).Count)
 }
-$env:TROPA_GUI_ALLOW_NONADMIN = '1'; powershell -NoProfile -ExecutionPolicy Bypass -File utils\tropa-gui.ps1
+$env:TROPA_GUI_ALLOW_NONADMIN = '1'; $env:TROPA_GUI_NO_BROWSER = '1'; powershell -NoProfile -ExecutionPolicy Bypass -File utils\tropa-gui.ps1
 
 # Безопасные прогоны (без прав администратора ничего не меняют)
 powershell -NoProfile -ExecutionPolicy Bypass -File utils\tropa-autoupdate.ps1 -Action status

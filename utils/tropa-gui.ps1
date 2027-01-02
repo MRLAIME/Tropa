@@ -1,29 +1,31 @@
 <#
-    Tropa visual interface (utils\tropa-gui.ps1)
+    Tropa local web interface server (utils\tropa-gui.ps1)
 
-    WinForms dashboard for Tropa. Windows PowerShell 5.1, no external modules.
-    All visible text lives in utils\tropa-gui.strings.json (UTF-8), so this
-    script stays ASCII-only.
+    Serves the browser UI from utils\gui on 127.0.0.1 (random port) and exposes
+    a small JSON API for state queries and actions. Windows PowerShell 5.1,
+    no external modules. The script is ASCII-only; all visible Russian text
+    lives in utils\tropa-gui.strings.json and utils\gui\*. Files below are
+    ASCII-only as well except the UTF-8 frontend assets.
 
-    Run through tropa-gui.bat (it elevates and starts the GUI). Non-interactive
-    helpers live in utils\tropa-gui-actions.bat; service.bat keeps its original
-    classic terminal menu.
+    Run through tropa-gui.bat. Non-interactive helpers live in
+    utils\tropa-gui-actions.bat; service.bat keeps its original terminal menu.
 #>
 
 $ErrorActionPreference = 'Stop'
 
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
+$script:ErrorLog = Join-Path $env:TEMP 'tropa-gui-error.log'
 
-try {
-    Add-Type -Namespace TropaNative -Name Dwm -MemberDefinition @'
-[DllImport("dwmapi.dll")]
-public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
-'@
-} catch { }
+function Write-GuiLog {
+    param([string]$Message)
+    try {
+        $line = '[{0}] {1}{2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message, [Environment]::NewLine
+        [System.IO.File]::AppendAllText($script:ErrorLog, $line, (New-Object System.Text.UTF8Encoding($false)))
+    } catch { }
+}
 
 $script:Root        = Split-Path -Parent $PSScriptRoot
 $script:StringsPath = Join-Path $PSScriptRoot 'tropa-gui.strings.json'
+$script:GuiDir      = Join-Path $PSScriptRoot 'gui'
 $script:L           = (Get-Content -LiteralPath $script:StringsPath -Raw -Encoding UTF8) | ConvertFrom-Json
 $script:Version     = '0.0.0'
 try {
@@ -55,22 +57,20 @@ $script:Paths = @{
 $script:CanonicalStrategy = 'general (FAKE TLS AUTO ALT PLUS v5).bat'
 $script:AiKeys = @('nrpt-pereval','nrpt-magicdns','hosts-pereval','hosts-magicdns-se','hosts-magicdns-fi')
 $script:ConflictServices = @('GoodbyeDPI','discordfix_zapret','winws1','winws2')
-$script:TaskTimer = $null
-$script:TaskProc = $null
-$script:TaskOutTask = $null
-$script:TaskErrTask = $null
-$script:TaskContext = $null
-$script:TaskBusyName = ''
-$script:Ui = @{}
-$script:Pages = @{}
-$script:NavButtons = @{}
-$script:LogBuffer = New-Object System.Text.StringBuilder
-$script:DiagResults = @()
-$script:GameUiMode = 'disabled'
-$script:SelectedAiVariant = ''
-$script:SelectedStrategy = ''
-$script:SelectedFake = ''
-$script:CurrentPage = 'dashboard'
+$script:MutationActions = @(
+    'service.install','service.start','service.stop','service.restart','service.remove',
+    'game.save','ipset.switch','ipset.update','hosts.update',
+    'update.enable','update.disable','update.install',
+    'ai.apply','ai.disable',
+    'diag.timestamps','diag.removeConflicts','diag.clearDiscord','fakes.replace'
+)
+
+$script:ReadOnlyPreview = $false
+$script:Token = ''
+$script:Port = 0
+$script:LastSeen = [DateTime]::UtcNow
+$script:ByeAt = $null
+$script:StopRequested = $false
 
 function Test-Admin {
     $identity  = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -83,508 +83,19 @@ if (-not (Test-Admin)) {
         $script:ReadOnlyPreview = $true
     } else {
         try {
-            $args = '-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $PSCommandPath
-            Start-Process -FilePath 'powershell.exe' -ArgumentList $args -Verb RunAs | Out-Null
+            $a = '-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $PSCommandPath
+            Start-Process -FilePath 'powershell.exe' -ArgumentList $a -Verb RunAs | Out-Null
             exit 0
         } catch {
-            [System.Windows.Forms.MessageBox]::Show(($script:L.common.noAdminText), ($script:L.common.noAdminTitle), 'OK', 'Warning') | Out-Null
+            Write-GuiLog ('Elevation failed: ' + $_.Exception.Message)
             exit 1
         }
     }
 }
 
 # ---------------------------------------------------------------------------
-# Theme and UI primitives
+# Localized helpers
 # ---------------------------------------------------------------------------
-
-$script:C = @{
-    Bg          = [Drawing.ColorTranslator]::FromHtml('#0B1017')
-    Sidebar     = [Drawing.ColorTranslator]::FromHtml('#0E1620')
-    Card        = [Drawing.ColorTranslator]::FromHtml('#141E2A')
-    Card2       = [Drawing.ColorTranslator]::FromHtml('#1A2737')
-    CardHover   = [Drawing.ColorTranslator]::FromHtml('#1E2E40')
-    Border      = [Drawing.ColorTranslator]::FromHtml('#243447')
-    Input       = [Drawing.ColorTranslator]::FromHtml('#0D151F')
-    NavHover    = [Drawing.ColorTranslator]::FromHtml('#162332')
-    NavActive   = [Drawing.ColorTranslator]::FromHtml('#1C3047')
-    Text        = [Drawing.ColorTranslator]::FromHtml('#E8EFF7')
-    Muted       = [Drawing.ColorTranslator]::FromHtml('#8EA0B5')
-    Dim         = [Drawing.ColorTranslator]::FromHtml('#64768A')
-    Accent      = [Drawing.ColorTranslator]::FromHtml('#2F81F7')
-    AccentHover = [Drawing.ColorTranslator]::FromHtml('#4A93FF')
-    AccentDown  = [Drawing.ColorTranslator]::FromHtml('#1F6BE0')
-    AccentLight = [Drawing.ColorTranslator]::FromHtml('#7CB7FF')
-    Green       = [Drawing.ColorTranslator]::FromHtml('#22C55E')
-    GreenText   = [Drawing.ColorTranslator]::FromHtml('#4ADE80')
-    GreenBg     = [Drawing.ColorTranslator]::FromHtml('#123326')
-    Yellow      = [Drawing.ColorTranslator]::FromHtml('#F59E0B')
-    YellowText  = [Drawing.ColorTranslator]::FromHtml('#FBBF24')
-    YellowBg    = [Drawing.ColorTranslator]::FromHtml('#3A2A0E')
-    Red         = [Drawing.ColorTranslator]::FromHtml('#EF4444')
-    RedText     = [Drawing.ColorTranslator]::FromHtml('#F87171')
-    RedBg       = [Drawing.ColorTranslator]::FromHtml('#3B1518')
-    BlueBg      = [Drawing.ColorTranslator]::FromHtml('#122A4D')
-    White       = [Drawing.Color]::White
-    Transparent = [Drawing.Color]::Transparent
-}
-
-$script:FontCache = @{}
-function Get-UIFont {
-    param([single]$Size = 9.5, [string]$Style = 'Regular', [string]$Family = 'Segoe UI')
-    $key = '{0}|{1}|{2}' -f $Family, $Size, $Style
-    if (-not $script:FontCache.ContainsKey($key)) {
-        $fs = [Drawing.FontStyle]::Regular
-        switch ($Style) {
-            'Bold'    { $fs = [Drawing.FontStyle]::Bold }
-            'SemiBold'{ $fs = [Drawing.FontStyle]::Bold }
-            'Italic'  { $fs = [Drawing.FontStyle]::Italic }
-        }
-        $script:FontCache[$key] = New-Object System.Drawing.Font($Family, $Size, $fs)
-    }
-    return $script:FontCache[$key]
-}
-
-function ConvertTo-Anchor {
-    param([string]$Value = 'Top,Left')
-    try { return [System.Windows.Forms.AnchorStyles]$Value } catch { return [System.Windows.Forms.AnchorStyles]::Top }
-}
-
-function Set-RoundedRegion {
-    param($Control, [int]$Radius = 10)
-    try {
-        $w = $Control.Width
-        $h = $Control.Height
-        if ($w -le 1 -or $h -le 1) { return }
-        $d = $Radius * 2
-        if ($d -gt $w) { $d = $w }
-        if ($d -gt $h) { $d = $h }
-        if ($d -le 0) { return }
-        $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-        $path.AddArc(0, 0, $d, $d, 180, 90)
-        $path.AddArc(($w - $d), 0, $d, $d, 270, 90)
-        $path.AddArc(($w - $d), ($h - $d), $d, $d, 0, 90)
-        $path.AddArc(0, ($h - $d), $d, $d, 90, 90)
-        $path.CloseFigure()
-        $old = $Control.Region
-        $Control.Region = New-Object System.Drawing.Region($path)
-        if ($old) { $old.Dispose() }
-        $path.Dispose()
-    } catch { }
-}
-
-function Get-SolidBrush {
-    param([Drawing.Color]$Color)
-    return New-Object System.Drawing.SolidBrush($Color)
-}
-
-function New-Card {
-    param(
-        $Parent,
-        [int]$X = 0, [int]$Y = 0,
-        [int]$W = 300, [int]$H = 120,
-        [string]$ColorKey = 'Card',
-        [int]$Radius = 12
-    )
-    $p = New-Object System.Windows.Forms.Panel
-    $p.BackColor = $script:C[$ColorKey]
-    $p.Location = New-Object System.Drawing.Point($X, $Y)
-    $p.Size = New-Object System.Drawing.Size($W, $H)
-    $p.Tag = $Radius
-    $p.Add_Resize({
-        param($s, $e)
-        $r = 12
-        if ($s.Tag -is [int]) { $r = [int]$s.Tag }
-        Set-RoundedRegion -Control $s -Radius $r
-    })
-    $p.Add_Paint({
-        param($s, $e)
-        try {
-            $r = 12
-            if ($s.Tag -is [int]) { $r = [int]$s.Tag }
-            $w = $s.Width - 1
-            $h = $s.Height - 1
-            if ($w -le 2 -or $h -le 2) { return }
-            $d = $r * 2
-            if ($d -gt $w) { $d = $w }
-            if ($d -gt $h) { $d = $h }
-            $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-            $path.AddArc(0, 0, $d, $d, 180, 90)
-            $path.AddArc(($w - $d), 0, $d, $d, 270, 90)
-            $path.AddArc(($w - $d), ($h - $d), $d, $d, 0, 90)
-            $path.AddArc(0, ($h - $d), $d, $d, 90, 90)
-            $path.CloseFigure()
-            $pen = New-Object System.Drawing.Pen($script:C.Border, 1)
-            $e.Graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-            $e.Graphics.DrawPath($pen, $path)
-            $pen.Dispose()
-            $path.Dispose()
-        } catch { }
-    })
-    Set-RoundedRegion -Control $p -Radius $Radius
-    if ($Parent) { $Parent.Controls.Add($p) }
-    return $p
-}
-
-function New-Label {
-    param(
-        $Parent,
-        [string]$Text = '',
-        [int]$X = 0, [int]$Y = 0,
-        [int]$W = 200, [int]$H = 22,
-        [single]$Size = 9.5,
-        [string]$Style = 'Regular',
-        [Drawing.Color]$Color,
-        [string]$Anchor = 'Top,Left',
-        [bool]$AutoEllipsis = $false,
-        [string]$Family = 'Segoe UI'
-    )
-    $lbl = New-Object System.Windows.Forms.Label
-    $lbl.Text = $Text
-    $lbl.Location = New-Object System.Drawing.Point($X, $Y)
-    $lbl.Size = New-Object System.Drawing.Size($W, $H)
-    $lbl.Font = Get-UIFont -Size $Size -Style $Style -Family $Family
-    if ($null -eq $Color) { $Color = $script:C.Text }
-    $lbl.ForeColor = $Color
-    if ($Parent) { $lbl.BackColor = $Parent.BackColor } else { $lbl.BackColor = $script:C.Bg }
-    $lbl.Anchor = ConvertTo-Anchor $Anchor
-    $lbl.AutoEllipsis = $AutoEllipsis
-    $lbl.UseMnemonic = $false
-    if ($Parent) { $Parent.Controls.Add($lbl) }
-    return $lbl
-}
-
-function New-Pill {
-    param(
-        $Parent,
-        [string]$Text = '',
-        [int]$X = 0, [int]$Y = 0,
-        [int]$W = 112, [int]$H = 24,
-        [string]$Kind = 'Muted',
-        [string]$Anchor = 'Top,Left'
-    )
-    $lbl = New-Object System.Windows.Forms.Label
-    $lbl.Text = $Text
-    $lbl.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $lbl.Location = New-Object System.Drawing.Point($X, $Y)
-    $lbl.Size = New-Object System.Drawing.Size($W, $H)
-    $lbl.Font = Get-UIFont -Size 8.5 -Style 'Bold'
-    $lbl.Anchor = ConvertTo-Anchor $Anchor
-    $lbl.Tag = 9
-    $lbl.Add_Resize({ param($s, $e) Set-RoundedRegion -Control $s -Radius 9 })
-    if ($Parent) { $Parent.Controls.Add($lbl) }
-    Set-PillState -Label $lbl -Text $Text -Kind $Kind
-    return $lbl
-}
-
-function Set-PillState {
-    param($Label, [string]$Text, [string]$Kind = 'Muted')
-    $bg = $script:C.Card2
-    $fg = $script:C.Muted
-    switch ($Kind) {
-        'Ok'      { $bg = $script:C.GreenBg; $fg = $script:C.GreenText }
-        'Warn'    { $bg = $script:C.YellowBg; $fg = $script:C.YellowText }
-        'Error'   { $bg = $script:C.RedBg; $fg = $script:C.RedText }
-        'Accent'  { $bg = $script:C.BlueBg; $fg = $script:C.AccentLight }
-        'Muted'   { $bg = $script:C.Card2; $fg = $script:C.Muted }
-    }
-    $Label.Text = $Text
-    $Label.BackColor = $bg
-    $Label.ForeColor = $fg
-}
-
-function New-Button {
-    param(
-        $Parent,
-        [string]$Text = '',
-        [int]$X = 0, [int]$Y = 0,
-        [int]$W = 140, [int]$H = 36,
-        [string]$Kind = 'Primary',
-        [string]$Action = '',
-        [string]$Anchor = 'Top,Left'
-    )
-    $bg = $script:C.Accent
-    $fg = $script:C.White
-    $hover = $script:C.AccentHover
-    $down = $script:C.AccentDown
-    switch ($Kind) {
-        'Secondary' { $bg = $script:C.Card2; $fg = $script:C.Text; $hover = $script:C.CardHover; $down = $script:C.Border }
-        'Ghost'     { $bg = $script:C.Sidebar; $fg = $script:C.Muted; $hover = $script:C.NavHover; $down = $script:C.NavActive }
-        'Danger'    { $bg = [Drawing.ColorTranslator]::FromHtml('#C93C3C'); $fg = $script:C.White; $hover = $script:C.Red; $down = [Drawing.ColorTranslator]::FromHtml('#9E2B2B') }
-        'Success'   { $bg = [Drawing.ColorTranslator]::FromHtml('#1E9E57'); $fg = $script:C.White; $hover = $script:C.Green; $down = [Drawing.ColorTranslator]::FromHtml('#157A42') }
-        'Nav'       { $bg = $script:C.Sidebar; $fg = $script:C.Muted; $hover = $script:C.NavHover; $down = $script:C.NavActive }
-    }
-    $b = New-Object System.Windows.Forms.Button
-    $b.Text = $Text
-    $b.Location = New-Object System.Drawing.Point($X, $Y)
-    $b.Size = New-Object System.Drawing.Size($W, $H)
-    $b.Font = Get-UIFont -Size 9.5 -Style 'Bold'
-    $b.BackColor = $bg
-    $b.ForeColor = $fg
-    $b.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $b.FlatAppearance.BorderSize = 0
-    $b.FlatAppearance.MouseOverBackColor = $hover
-    $b.FlatAppearance.MouseDownBackColor = $down
-    $b.UseVisualStyleBackColor = $false
-    $b.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $b.TabStop = $false
-    $b.Tag = 8
-    $b.Anchor = ConvertTo-Anchor $Anchor
-    $b.Add_Resize({ param($s, $e) Set-RoundedRegion -Control $s -Radius 8 })
-    if ($Kind -eq 'Nav') {
-        $b.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
-        $b.Padding = New-Object System.Windows.Forms.Padding(14, 0, 0, 0)
-        $b.Font = Get-UIFont -Size 9.5 -Style 'Regular'
-    }
-    if ($Action) {
-        $b.AccessibleName = $Action
-        $b.Add_Click({ param($s, $e) if ($s.AccessibleName) { Invoke-Action $s.AccessibleName } })
-    }
-    if ($Parent) { $Parent.Controls.Add($b) }
-    Set-RoundedRegion -Control $b -Radius 8
-    return $b
-}
-
-function New-TextInput {
-    param(
-        $Parent,
-        [int]$X = 0, [int]$Y = 0,
-        [int]$W = 220, [int]$H = 36,
-        [string]$Text = '',
-        [string]$Anchor = 'Top,Left',
-        [string]$FontFamily = 'Segoe UI',
-        [single]$FontSize = 10,
-        [bool]$Multiline = $false,
-        [bool]$ReadOnly = $false
-    )
-    $wrap = New-Object System.Windows.Forms.Panel
-    $wrap.BackColor = $script:C.Border
-    $wrap.Location = New-Object System.Drawing.Point($X, $Y)
-    $wrap.Size = New-Object System.Drawing.Size($W, $H)
-    $wrap.Anchor = ConvertTo-Anchor $Anchor
-    $wrap.Tag = 6
-    $wrap.Add_Resize({ param($s, $e) Set-RoundedRegion -Control $s -Radius 6 })
-    $pad = 1
-    $box = New-Object System.Windows.Forms.TextBox
-    $box.BorderStyle = [System.Windows.Forms.BorderStyle]::None
-    $box.BackColor = $script:C.Input
-    $box.ForeColor = $script:C.Text
-    $box.Font = Get-UIFont -Size $FontSize -Family $FontFamily
-    $box.Text = $Text
-    $box.Multiline = $Multiline
-    $box.ReadOnly = $ReadOnly
-    $box.Location = New-Object System.Drawing.Point($pad, $pad)
-    $box.Size = New-Object System.Drawing.Size(($W - 2 * $pad), ($H - 2 * $pad))
-    if ($Multiline) {
-        $box.ScrollBars = [System.Windows.Forms.ScrollBars]::Vertical
-        $box.Anchor = [System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right
-        $box.Location = New-Object System.Drawing.Point($pad, $pad)
-    } else {
-        $box.Anchor = [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right
-    }
-    $wrap.Controls.Add($box)
-    Set-RoundedRegion -Control $wrap -Radius 6
-    if ($Parent) { $Parent.Controls.Add($wrap) }
-    return @{ Wrapper = $wrap; Box = $box }
-}
-
-function Update-PageRootWidth {
-    param($Page)
-    $root = $Page.Tag
-    if ($root -isnot [System.Windows.Forms.FlowLayoutPanel]) { return }
-    $w = [Math]::Max(480, $Page.ClientSize.Width - 56 - 18)
-    $changed = $false
-    foreach ($child in $root.Controls) {
-        if ($child.Width -ne $w) { $child.Width = $w; $changed = $true }
-    }
-    if ($changed) { $root.PerformLayout() }
-}
-
-function New-Page {
-    param([string]$Key)
-    $page = New-Object System.Windows.Forms.Panel
-    $page.BackColor = $script:C.Bg
-    $page.Location = New-Object System.Drawing.Point(0, 0)
-    $page.Size = $script:Ui.PagesHost.ClientSize
-    $page.Anchor = ConvertTo-Anchor 'Top,Bottom,Left,Right'
-    $page.AutoScroll = $true
-    $page.Visible = $false
-    $script:Ui.PagesHost.Controls.Add($page)
-
-    $root = New-Object System.Windows.Forms.FlowLayoutPanel
-    $root.FlowDirection = [System.Windows.Forms.FlowDirection]::TopDown
-    $root.WrapContents = $false
-    $root.AutoSize = $true
-    $root.AutoSizeMode = [System.Windows.Forms.AutoSizeMode]::GrowAndShrink
-    $root.BackColor = $script:C.Bg
-    $root.Location = New-Object System.Drawing.Point(28, 20)
-    $root.Size = New-Object System.Drawing.Size(860, 10)
-    $page.Controls.Add($root)
-    $page.Tag = $root
-    $page.Add_Resize({ param($s, $e) Update-PageRootWidth $s })
-    $script:Pages[$Key] = @{ Page = $page; Root = $root }
-    return @{ Page = $page; Root = $root }
-}
-
-function New-PageCard {
-    param($Root, [int]$Height = 120)
-    $card = New-Card -Parent $Root -W $Root.Width -H $Height -ColorKey 'Card' -Radius 12
-    $card.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 16)
-    $Root.Controls.Add($card)
-    return $card
-}
-
-# ---------------------------------------------------------------------------
-# Log helpers
-# ---------------------------------------------------------------------------
-
-function Add-Log {
-    param([string]$Text, [string]$Level = 'INFO')
-    if ([string]::IsNullOrWhiteSpace($Text)) { return }
-    $stamp = Get-Date -Format 'HH:mm:ss'
-    $lines = $Text -split "`r?`n"
-    $color = $script:C.Text
-    switch ($Level) {
-        'OK'   { $color = $script:C.GreenText }
-        'WARN' { $color = $script:C.YellowText }
-        'ERR'  { $color = $script:C.RedText }
-        'CMD'  { $color = $script:C.AccentLight }
-        'OUT'  { $color = $script:C.Text }
-        'MUTED'{ $color = $script:C.Muted }
-    }
-    $rtb = $script:Ui.LogBox
-    if ($rtb) {
-        if ($rtb.TextLength -gt 120000) { $rtb.Clear(); $script:LogBuffer.Length = 0 }
-        foreach ($line in $lines) {
-            $full = '[{0}] {1}{2}' -f $stamp, $line, [Environment]::NewLine
-            [void]$script:LogBuffer.Append($full)
-            $rtb.SelectionStart = $rtb.TextLength
-            $rtb.SelectionLength = 0
-            $rtb.SelectionColor = $color
-            $rtb.AppendText($full)
-        }
-        $rtb.SelectionStart = $rtb.TextLength
-        $rtb.ScrollToCaret()
-    } else {
-        foreach ($line in $lines) {
-            [void]$script:LogBuffer.Append(('[{0}] {1}{2}' -f $stamp, $line, [Environment]::NewLine))
-        }
-    }
-}
-
-# ---------------------------------------------------------------------------
-# Background process runner
-# ---------------------------------------------------------------------------
-
-function Start-BgTask {
-    param(
-        [string]$Name,
-        [string]$FileName,
-        [string]$Arguments,
-        [hashtable]$Context = @{},
-        [string]$WorkDir = $script:Root
-    )
-    if ($script:TaskProc -and -not $script:TaskProc.HasExited) {
-        Add-Log ($script:L.common.wait -f $script:TaskBusyName) 'WARN'
-        return $false
-    }
-    try {
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = $FileName
-        $psi.Arguments = $Arguments
-        $psi.UseShellExecute = $false
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $psi.CreateNoWindow = $true
-        $psi.WorkingDirectory = $WorkDir
-        $proc = New-Object System.Diagnostics.Process
-        $proc.StartInfo = $psi
-        [void]$proc.Start()
-        $script:TaskProc = $proc
-        $script:TaskOutTask = $proc.StandardOutput.ReadToEndAsync()
-        $script:TaskErrTask = $proc.StandardError.ReadToEndAsync()
-        $script:TaskContext = $Context
-        $script:TaskBusyName = $Name
-        $script:Ui.StatusTask.Text = ($script:L.app.busy -f $Name)
-        $script:Ui.StatusTask.ForeColor = $script:C.AccentLight
-        $script:TaskTimer.Start()
-        Add-Log ($script:L.log.taskStarted -f $Name) 'CMD'
-        return $true
-    } catch {
-        Add-Log ($script:L.log.exception -f $_.Exception.Message) 'ERR'
-        return $false
-    }
-}
-
-function Update-TaskTick {
-    if ($null -eq $script:TaskProc) { $script:TaskTimer.Stop(); return }
-    $proc = $script:TaskProc
-    if (-not $proc.HasExited) { return }
-    $script:TaskTimer.Stop()
-    $code = $proc.ExitCode
-    $out = ''
-    $err = ''
-    try { $out = [string]$script:TaskOutTask.Result } catch { }
-    try { $err = [string]$script:TaskErrTask.Result } catch { }
-    try { $proc.Dispose() } catch { }
-    $name = $script:TaskBusyName
-    $ctx = $script:TaskContext
-    $script:TaskProc = $null
-    $script:TaskOutTask = $null
-    $script:TaskErrTask = $null
-    $script:TaskContext = $null
-    $script:TaskBusyName = ''
-    if ($out -and $out.Trim().Length -gt 0) { Add-Log $out.TrimEnd() 'OUT' }
-    if ($err -and $err.Trim().Length -gt 0) { Add-Log $err.TrimEnd() 'ERR' }
-    if ($code -eq 0) {
-        Add-Log ($script:L.log.taskDone -f $name, $code) 'OK'
-    } else {
-        Add-Log ($script:L.log.taskFailed -f $name, $code) 'WARN'
-    }
-    $script:Ui.StatusTask.Text = $script:L.app.ready
-    $script:Ui.StatusTask.ForeColor = $script:C.Muted
-    try { Complete-TaskAction -Code $code -Output $out -ErrorText $err -Context $ctx } catch {
-        Add-Log ($script:L.log.exception -f $_.Exception.Message) 'ERR'
-    }
-}
-
-# ---------------------------------------------------------------------------
-# Small helpers
-# ---------------------------------------------------------------------------
-
-function Test-MutateAllowed {
-    if ($script:ReadOnlyPreview) {
-        [System.Windows.Forms.MessageBox]::Show($script:Ui.Form, $script:L.common.noAdminText, $script:L.common.noAdminTitle,
-            [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
-        return $false
-    }
-    return $true
-}
-
-function Show-InfoBox {
-    param([string]$Text, [string]$Title = '', [string]$Icon = 'Information')
-    if (-not $Title) { $Title = $script:L.common.infoTitle }
-    $ic = [System.Windows.Forms.MessageBoxIcon]::Information
-    switch ($Icon) {
-        'Warning' { $ic = [System.Windows.Forms.MessageBoxIcon]::Warning }
-        'Error'   { $ic = [System.Windows.Forms.MessageBoxIcon]::Error }
-    }
-    [System.Windows.Forms.MessageBox]::Show($script:Ui.Form, $Text, $Title,
-        [System.Windows.Forms.MessageBoxButtons]::OK, $ic) | Out-Null
-}
-
-function Confirm-Dialog {
-    param([string]$Text, [string]$Title, [string]$Icon = 'Question')
-    $ic = [System.Windows.Forms.MessageBoxIcon]::Question
-    if ($Icon -eq 'Warning') { $ic = [System.Windows.Forms.MessageBoxIcon]::Warning }
-    $res = [System.Windows.Forms.MessageBox]::Show($script:Ui.Form, $Text, $Title,
-        [System.Windows.Forms.MessageBoxButtons]::YesNo, $ic)
-    return ($res -eq [System.Windows.Forms.DialogResult]::Yes)
-}
-
-function Set-ControlTextSafe {
-    param($Control, [string]$Text)
-    if ($Control) { $Control.Text = $Text }
-}
 
 function Get-AiVariantLabel {
     param([string]$Key)
@@ -599,6 +110,47 @@ function Get-AiVariantDetails {
     $prop = $script:L.ai.variants.PSObject.Properties[$Key]
     if ($prop) { return [string]$prop.Value.details }
     return ''
+}
+
+function Get-GameFilterModeLabel {
+    param([string]$Mode)
+    switch ($Mode) {
+        'all' { return $script:L.game.modeAll }
+        'tcp' { return $script:L.game.modeTcp }
+        'udp' { return $script:L.game.modeUdp }
+        default { return $script:L.game.modeDisabled }
+    }
+}
+
+function Get-ServiceStatusLabel {
+    param([string]$Status)
+    switch ($Status) {
+        'Running'      { return $script:L.common.running }
+        'Stopped'      { return $script:L.common.stopped }
+        ''             { return $script:L.common.notInstalled }
+        'StartPending' { return 'StartPending' }
+        'StopPending'  { return 'StopPending' }
+        default        { return $Status }
+    }
+}
+
+function Get-ServiceStatusKind {
+    param([string]$Status)
+    switch ($Status) {
+        'Running' { return 'Ok' }
+        'Stopped' { return 'Warn' }
+        default   { return 'Muted' }
+    }
+}
+
+function Get-StartTypeLabel {
+    param([int]$StartType)
+    switch ($StartType) {
+        2 { return $script:L.service.startTypeAuto }
+        3 { return $script:L.service.startTypeManual }
+        4 { return $script:L.service.startTypeDisabled }
+        default { return $script:L.service.startTypeUnknown }
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -658,16 +210,6 @@ function Save-GameFilterFile {
     param([string]$Mode, [string]$Tcp, [string]$Udp)
     $text = "mode=$Mode`r`ntcp=$Tcp`r`nudp=$Udp`r`n"
     [System.IO.File]::WriteAllText($script:Paths.GameFilter, $text, (New-Object System.Text.ASCIIEncoding))
-}
-
-function Get-GameFilterModeLabel {
-    param([string]$Mode)
-    switch ($Mode) {
-        'all' { return $script:L.game.modeAll }
-        'tcp' { return $script:L.game.modeTcp }
-        'udp' { return $script:L.game.modeUdp }
-        default { return $script:L.game.modeDisabled }
-    }
 }
 
 function Get-IpSetState {
@@ -882,1542 +424,126 @@ function Get-ServiceInfo {
     }
 }
 
-function Get-ServiceStatusLabel {
-    param([string]$Status)
-    switch ($Status) {
-        'Running'      { return $script:L.common.running }
-        'Stopped'      { return $script:L.common.stopped }
-        ''             { return $script:L.common.notInstalled }
-        'StartPending' { return 'StartPending' }
-        'StopPending'  { return 'StopPending' }
-        default        { return $Status }
-    }
-}
-
-function Get-ServiceStatusKind {
-    param([string]$Status)
-    switch ($Status) {
-        'Running' { return 'Ok' }
-        'Stopped' { return 'Warn' }
-        default   { return 'Muted' }
-    }
-}
-
-function Get-StartTypeLabel {
-    param([int]$StartType)
-    switch ($StartType) {
-        2 { return $script:L.service.startTypeAuto }
-        3 { return $script:L.service.startTypeManual }
-        4 { return $script:L.service.startTypeDisabled }
-        default { return $script:L.service.startTypeUnknown }
-    }
-}
-
-# ---------------------------------------------------------------------------
-# Composite controls
-# ---------------------------------------------------------------------------
-
-function Set-ButtonStyle {
-    param($Button, [string]$Kind = 'Secondary', [bool]$Enabled = $true)
-    $bg = $script:C.Accent
-    $fg = $script:C.White
-    $hover = $script:C.AccentHover
-    $down = $script:C.AccentDown
-    switch ($Kind) {
-        'Secondary' { $bg = $script:C.Card2; $fg = $script:C.Text; $hover = $script:C.CardHover; $down = $script:C.Border }
-        'Ghost'     { $bg = $script:C.Sidebar; $fg = $script:C.Muted; $hover = $script:C.NavHover; $down = $script:C.NavActive }
-        'Danger'    { $bg = [Drawing.ColorTranslator]::FromHtml('#C93C3C'); $fg = $script:C.White; $hover = $script:C.Red; $down = [Drawing.ColorTranslator]::FromHtml('#9E2B2B') }
-        'Success'   { $bg = [Drawing.ColorTranslator]::FromHtml('#1E9E57'); $fg = $script:C.White; $hover = $script:C.Green; $down = [Drawing.ColorTranslator]::FromHtml('#157A42') }
-    }
-    $Button.BackColor = $bg
-    $Button.ForeColor = $fg
-    $Button.FlatAppearance.MouseOverBackColor = $hover
-    $Button.FlatAppearance.MouseDownBackColor = $down
-    $Button.Enabled = $Enabled
-}
-
-function New-SelectRow {
-    param(
-        $Parent,
-        [int]$X = 0, [int]$Y = 0,
-        [int]$W = 400, [int]$H = 64,
-        [string]$Title = '',
-        [string]$Details = '',
-        [string]$Value = '',
-        [bool]$Selected = $false,
-        [string]$Badge = '',
-        [string]$BadgeKind = 'Ok',
-        [scriptblock]$OnClick = $null,
-        [bool]$ShowRadio = $true,
-        [single]$TitleSize = 10,
-        [string]$TitleFamily = 'Segoe UI',
-        [bool]$DetailsWrap = $false
-    )
-    $p = New-Object System.Windows.Forms.Panel
-    $p.BackColor = $script:C.Card2
-    $p.Location = New-Object System.Drawing.Point($X, $Y)
-    $p.Size = New-Object System.Drawing.Size($W, $H)
-    $p.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $p.Tag = @{
-        Selected = $Selected; Hover = $false; Title = $Title; Details = $Details
-        Value = $Value; Badge = $Badge; BadgeKind = $BadgeKind; ShowRadio = $ShowRadio
-        TitleSize = $TitleSize; TitleFamily = $TitleFamily; OnClick = $OnClick
-        DetailsWrap = $DetailsWrap
-    }
-    $p.Add_Resize({ param($s, $e) Set-RoundedRegion -Control $s -Radius 8 })
-    $p.Add_Paint({
-        param($s, $e)
-        $t = $s.Tag
-        if ($t -isnot [hashtable]) { return }
-        $g = $e.Graphics
-        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-        $w = $s.Width
-        $h = $s.Height
-        $bg = $script:C.Card2
-        $border = $script:C.Border
-        $bw = 1
-        if ($t.Selected) {
-            $bg = [Drawing.ColorTranslator]::FromHtml('#17293E')
-            $border = $script:C.Accent
-            $bw = 2
-        } elseif ($t.Hover) {
-            $bg = $script:C.CardHover
-        }
-        $d = 16
-        if ($d -gt $w) { $d = $w }
-        if ($d -gt $h) { $d = $h }
-        $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-        $path.AddArc(0, 0, $d, $d, 180, 90)
-        $path.AddArc(($w - $d), 0, $d, $d, 270, 90)
-        $path.AddArc(($w - $d), ($h - $d), $d, $d, 0, 90)
-        $path.AddArc(0, ($h - $d), $d, $d, 90, 90)
-        $path.CloseFigure()
-        $brBg = New-Object System.Drawing.SolidBrush($bg)
-        $g.FillPath($brBg, $path)
-        $brBg.Dispose()
-        $pen = New-Object System.Drawing.Pen($border, $bw)
-        $g.DrawPath($pen, $path)
-        $pen.Dispose()
-        $path.Dispose()
-
-        $rightPad = 20
-        if ($t.ShowRadio) { $rightPad += 30 }
-        if ($t.Badge) { $rightPad += 108 }
-        $textW = [Math]::Max(40, $w - 16 - $rightPad)
-        $titleFont = Get-UIFont -Size $t.TitleSize -Style 'Bold' -Family $t.TitleFamily
-        $titleBrush = New-Object System.Drawing.SolidBrush($script:C.Text)
-        $sf = New-Object System.Drawing.StringFormat
-        $sf.Trimming = [System.Drawing.StringTrimming]::EllipsisCharacter
-        $sf.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
-        $titleRect = New-Object System.Drawing.RectangleF(16, 9, $textW, 22)
-        $g.DrawString($t.Title, $titleFont, $titleBrush, $titleRect, $sf)
-        $sf.Dispose()
-        $titleBrush.Dispose()
-
-        if ($t.Details) {
-            $detailFont = Get-UIFont -Size 8.5 -Style 'Regular'
-            $detailBrush = New-Object System.Drawing.SolidBrush($script:C.Muted)
-            $sf2 = New-Object System.Drawing.StringFormat
-            $sf2.Trimming = [System.Drawing.StringTrimming]::EllipsisCharacter
-            if (-not $t.DetailsWrap) { $sf2.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap }
-            $detailRect = New-Object System.Drawing.RectangleF(16, 31, $textW, [Math]::Max(16, $h - 37))
-            $g.DrawString($t.Details, $detailFont, $detailBrush, $detailRect, $sf2)
-            $sf2.Dispose()
-            $detailBrush.Dispose()
-        }
-
-        if ($t.Badge) {
-            $bw2 = 96
-            $bh = 20
-            $bx = $w - 20 - $bw2
-            if ($t.ShowRadio) { $bx = $w - 52 - $bw2 }
-            $by = 12
-            if ($h -le 56) { $by = [int](($h - $bh) / 2) }
-            $bcol = $script:C.BlueBg
-            $bfg = $script:C.AccentLight
-            if ($t.BadgeKind -eq 'Ok') { $bcol = $script:C.GreenBg; $bfg = $script:C.GreenText }
-            elseif ($t.BadgeKind -eq 'Warn') { $bcol = $script:C.YellowBg; $bfg = $script:C.YellowText }
-            $bpath = New-Object System.Drawing.Drawing2D.GraphicsPath
-            $bpath.AddArc($bx, $by, 12, 12, 180, 90)
-            $bpath.AddArc($bx + $bw2 - 12, $by, 12, 12, 270, 90)
-            $bpath.AddArc($bx + $bw2 - 12, $by + $bh - 12, 12, 12, 0, 90)
-            $bpath.AddArc($bx, $by + $bh - 12, 12, 12, 90, 90)
-            $bpath.CloseFigure()
-            $bbr = New-Object System.Drawing.SolidBrush($bcol)
-            $g.FillPath($bbr, $bpath)
-            $bbr.Dispose()
-            $bpath.Dispose()
-            $bf = Get-UIFont -Size 8 -Style 'Bold'
-            $bfgBrush = New-Object System.Drawing.SolidBrush($bfg)
-            $bsf = New-Object System.Drawing.StringFormat
-            $bsf.Alignment = [System.Drawing.StringAlignment]::Center
-            $bsf.LineAlignment = [System.Drawing.StringAlignment]::Center
-            $brect = New-Object System.Drawing.RectangleF($bx, $by, $bw2, $bh)
-            $g.DrawString($t.Badge, $bf, $bfgBrush, $brect, $bsf)
-            $bsf.Dispose()
-            $bfgBrush.Dispose()
-        }
-
-        if ($t.ShowRadio) {
-            $cx = $w - 30
-            $cy = [int]($h / 2)
-            if ($t.Selected) {
-                $acbr = New-Object System.Drawing.SolidBrush($script:C.Accent)
-                $g.FillEllipse($acbr, ($cx - 8), ($cy - 8), 16, 16)
-                $acbr.Dispose()
-                $wbr = New-Object System.Drawing.SolidBrush($script:C.White)
-                $g.FillEllipse($wbr, ($cx - 3), ($cy - 3), 6, 6)
-                $wbr.Dispose()
-            } else {
-                $ringPen = New-Object System.Drawing.Pen($script:C.Dim, 2)
-                $g.DrawEllipse($ringPen, ($cx - 7), ($cy - 7), 14, 14)
-                $ringPen.Dispose()
-            }
-        }
-    })
-    $p.Add_Click({
-        param($s, $e)
-        $t = $s.Tag
-        if ($t -is [hashtable] -and $t.OnClick) { & $t.OnClick $t }
-    })
-    $p.Add_MouseEnter({
-        param($s, $e)
-        if ($s.Tag -is [hashtable]) { $s.Tag.Hover = $true; $s.Invalidate() }
-    })
-    $p.Add_MouseLeave({
-        param($s, $e)
-        if ($s.Tag -is [hashtable]) { $s.Tag.Hover = $false; $s.Invalidate() }
-    })
-    if ($Parent) { $Parent.Controls.Add($p) }
-    Set-RoundedRegion -Control $p -Radius 8
-    return $p
-}
-
-function Set-RowSelected {
-    param($Row, [bool]$Selected)
-    if ($Row -and $Row.Tag -is [hashtable]) {
-        $Row.Tag.Selected = $Selected
-        $Row.Invalidate()
-    }
-}
-
-function New-PageHeader {
-    param($Root, [string]$Title, [string]$Subtitle)
-    $panel = New-Object System.Windows.Forms.Panel
-    $panel.BackColor = $script:C.Bg
-    $panel.Size = New-Object System.Drawing.Size($Root.Width, 78)
-    $panel.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 8)
-    $t = New-Label -Parent $panel -Text $Title -X 4 -Y 0 -W ($panel.Width - 8) -H 36 -Size 18 -Style 'Bold'
-    $t.Anchor = [System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right
-    $s = New-Label -Parent $panel -Text $Subtitle -X 5 -Y 40 -W ($panel.Width - 10) -H 34 -Size 9.5 -Color $script:C.Muted
-    $s.Anchor = [System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right
-    $Root.Controls.Add($panel)
-    return $panel
-}
-
-function New-DashRow {
-    param($Root, [int]$Height = 132)
-    $row = New-Object System.Windows.Forms.Panel
-    $row.BackColor = $script:C.Bg
-    $row.Size = New-Object System.Drawing.Size($Root.Width, $Height)
-    $row.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 16)
-    $half = [int](($row.Width - 16) / 2)
-    $left = New-Card -Parent $row -X 0 -Y 0 -W $half -H $Height -ColorKey 'Card' -Radius 12
-    $right = New-Card -Parent $row -X ($half + 16) -Y 0 -W $half -H $Height -ColorKey 'Card' -Radius 12
-    $row.Tag = @{ Left = $left; Right = $right }
-    $row.Add_Resize({
-        param($s, $e)
-        $t = $s.Tag
-        if ($t -isnot [hashtable]) { return }
-        $h = [int](($s.Width - 16) / 2)
-        if ($h -lt 100) { return }
-        $t.Left.Size = New-Object System.Drawing.Size($h, $s.Height)
-        $t.Right.Location = New-Object System.Drawing.Point(($h + 16), 0)
-        $t.Right.Size = New-Object System.Drawing.Size($h, $s.Height)
-    })
-    $Root.Controls.Add($row)
-    return @{ Row = $row; Left = $left; Right = $right }
-}
-
-function New-FullRow {
-    param($Root, [int]$Height = 208)
-    $row = New-Object System.Windows.Forms.Panel
-    $row.BackColor = $script:C.Bg
-    $row.Size = New-Object System.Drawing.Size($Root.Width, $Height)
-    $row.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 16)
-    $card = New-Card -Parent $row -X 0 -Y 0 -W $Root.Width -H $Height -ColorKey 'Card' -Radius 12
-    $row.Tag = $card
-    $row.Add_Resize({
-        param($s, $e)
-        $c = $s.Tag
-        if ($c -is [System.Windows.Forms.Control]) {
-            $c.Size = New-Object System.Drawing.Size($s.Width, $s.Height)
-        }
-    })
-    $Root.Controls.Add($row)
-    return $card
-}
-
-function Add-StatTitle {
-    param($Card, [string]$Text, [string]$NavAction = '')
-    $lbl = New-Label -Parent $Card -Text $Text -X 20 -Y 14 -W ($Card.Width - 140) -H 24 -Size 10.5 -Style 'Bold' -Anchor 'Top,Left,Right'
-    if ($NavAction) {
-        $btn = New-Button -Parent $Card -Text $script:L.dashboard.open -X ($Card.Width - 104) -Y 12 -W 84 -H 26 -Kind 'Secondary' -Action $NavAction -Anchor 'Top,Right'
-        $btn.Font = Get-UIFont -Size 8.5 -Style 'Bold'
-        $btn.Tag = @{ Radius = 8 }
-        $btn.Add_Resize({ param($s, $e) Set-RoundedRegion -Control $s -Radius 8 })
-    }
-    return $lbl
-}
-
-function Add-KeyValueLine {
-    param($Parent, [int]$X, [int]$Y, [int]$W, [string]$Label, [string]$Value, [bool]$ValueBold = $false)
-    $l = New-Label -Parent $Parent -Text $Label -X $X -Y $Y -W $W -H 18 -Size 8.5 -Color $script:C.Muted -Anchor 'Top,Left,Right'
-    $v = New-Label -Parent $Parent -Text $Value -X $X -Y ($Y + 17) -W $W -H 22 -Size 9.5 -Style $(if ($ValueBold) { 'Bold' } else { 'Regular' }) -Anchor 'Top,Left,Right' -AutoEllipsis $true
-    return $v
-}
-
-# ---------------------------------------------------------------------------
-# Dashboard page
-# ---------------------------------------------------------------------------
-
-function Build-DashboardPage {
-    $p = New-Page -Key 'dashboard'
-    $root = $p.Root
-    [void](New-PageHeader -Root $root -Title $script:L.dashboard.title -Subtitle $script:L.dashboard.subtitle)
-
-    # Row 1: service + AI
-    $row1 = New-DashRow -Root $root -Height 132
-    [void](Add-StatTitle -Card $row1.Left -Text $script:L.dashboard.serviceTitle -NavAction 'nav:service')
-    $script:Ui.DashServicePill = New-Pill -Parent $row1.Left -X 20 -Y 46 -W 160 -H 26 -Kind 'Muted'
-    $script:Ui.DashServiceStrategy = New-Label -Parent $row1.Left -Text '' -X 20 -Y 86 -W ($row1.Left.Width - 40) -H 20 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right' -AutoEllipsis $true
-    $script:Ui.DashServiceProcess = New-Label -Parent $row1.Left -Text '' -X 20 -Y 106 -W ($row1.Left.Width - 40) -H 20 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right' -AutoEllipsis $true
-
-    [void](Add-StatTitle -Card $row1.Right -Text $script:L.dashboard.aiTitle -NavAction 'nav:ai')
-    $aiSub = New-Label -Parent $row1.Right -Text $script:L.dashboard.aiActiveLabel -X 20 -Y 46 -W ($row1.Right.Width - 40) -H 18 -Size 8.5 -Color $script:C.Muted -Anchor 'Top,Left,Right'
-    $script:Ui.DashAiActive = New-Label -Parent $row1.Right -Text '' -X 20 -Y 64 -W ($row1.Right.Width - 40) -H 26 -Size 11 -Style 'Bold' -Color $script:C.AccentLight -Anchor 'Top,Left,Right' -AutoEllipsis $true
-    $script:Ui.DashAiHosts = New-Label -Parent $row1.Right -Text '' -X 20 -Y 102 -W ($row1.Right.Width - 40) -H 20 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right' -AutoEllipsis $true
-
-    # Row 2: game + ipset
-    $row2 = New-DashRow -Root $root -Height 132
-    [void](Add-StatTitle -Card $row2.Left -Text $script:L.dashboard.gameTitle -NavAction 'nav:game')
-    $script:Ui.DashGamePill = New-Pill -Parent $row2.Left -X 20 -Y 46 -W 160 -H 26 -Kind 'Muted'
-    $script:Ui.DashGameTcp = New-Label -Parent $row2.Left -Text '' -X 20 -Y 86 -W ($row2.Left.Width - 40) -H 20 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right' -AutoEllipsis $true
-    $script:Ui.DashGameUdp = New-Label -Parent $row2.Left -Text '' -X 20 -Y 108 -W ($row2.Left.Width - 40) -H 20 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right' -AutoEllipsis $true
-
-    [void](Add-StatTitle -Card $row2.Right -Text $script:L.dashboard.ipsetTitle -NavAction 'nav:ipset')
-    $script:Ui.DashIpSetPill = New-Pill -Parent $row2.Right -X 20 -Y 46 -W 140 -H 26 -Kind 'Muted'
-    $script:Ui.DashIpSetLines = New-Label -Parent $row2.Right -Text '' -X 20 -Y 86 -W ($row2.Right.Width - 40) -H 20 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right' -AutoEllipsis $true
-    $script:Ui.DashIpSetModified = New-Label -Parent $row2.Right -Text '' -X 20 -Y 108 -W ($row2.Right.Width - 40) -H 20 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right' -AutoEllipsis $true
-
-    # Row 3: autoupdate + info
-    $row3 = New-DashRow -Root $root -Height 132
-    [void](Add-StatTitle -Card $row3.Left -Text $script:L.dashboard.updTitle -NavAction 'nav:autoupdate')
-    $script:Ui.DashUpdateFlag = New-Pill -Parent $row3.Left -X 20 -Y 46 -W 130 -H 26 -Kind 'Muted'
-    $script:Ui.DashUpdateTask = New-Pill -Parent $row3.Left -X 160 -Y 46 -W 150 -H 26 -Kind 'Muted'
-    $script:Ui.DashUpdateVersion = New-Label -Parent $row3.Left -Text '' -X 20 -Y 86 -W ($row3.Left.Width - 40) -H 20 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right' -AutoEllipsis $true
-    $script:Ui.DashUpdateLast = New-Label -Parent $row3.Left -Text '' -X 20 -Y 108 -W ($row3.Left.Width - 40) -H 20 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right' -AutoEllipsis $true
-
-    [void](Add-StatTitle -Card $row3.Right -Text $script:L.dashboard.infoTitle)
-    $info = New-Label -Parent $row3.Right -Text $script:L.dashboard.infoText -X 20 -Y 48 -W ($row3.Right.Width - 40) -H 72 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right'
-
-    # Quick actions row
-    $quick = New-FullRow -Root $root -Height 208
-    [void](New-Label -Parent $quick -Text $script:L.dashboard.quickTitle -X 20 -Y 14 -W ($quick.Width - 40) -H 24 -Size 10.5 -Style 'Bold' -Anchor 'Top,Left,Right')
-    [void](New-Label -Parent $quick -Text $script:L.dashboard.quickSubtitle -X 20 -Y 38 -W ($quick.Width - 40) -H 18 -Size 8.5 -Color $script:C.Muted -Anchor 'Top,Left,Right')
-    $btns = @()
-    $btns += New-Button -Parent $quick -Text $script:L.dashboard.quickInstall -X 20 -Y 66 -W 300 -H 36 -Kind 'Primary' -Action 'nav:service'
-    $btns += New-Button -Parent $quick -Text $script:L.dashboard.quickDiag -X 340 -Y 66 -W 300 -H 36 -Kind 'Secondary' -Action 'diag-quick'
-    $btns += New-Button -Parent $quick -Text $script:L.dashboard.quickCheckUpdates -X 20 -Y 110 -W 300 -H 36 -Kind 'Secondary' -Action 'update-check'
-    $btns += New-Button -Parent $quick -Text $script:L.dashboard.quickTests -X 340 -Y 110 -W 300 -H 36 -Kind 'Secondary' -Action 'tests-run'
-    $btns += New-Button -Parent $quick -Text $script:L.dashboard.quickConsole -X 20 -Y 154 -W 300 -H 36 -Kind 'Secondary' -Action 'about-console'
-    $script:Ui.QuickButtons = $btns
-    $quick.Add_Resize({
-        param($s, $e)
-        $btns = $script:Ui.QuickButtons
-        if (-not $btns -or $btns.Count -lt 5) { return }
-        $w = [Math]::Max(160, [int](($s.Width - 40 - 12) / 2))
-        $btns[0].Location = New-Object System.Drawing.Point(20, 66)
-        $btns[0].Size = New-Object System.Drawing.Size($w, 36)
-        $btns[1].Location = New-Object System.Drawing.Point((20 + $w + 12), 66)
-        $btns[1].Size = New-Object System.Drawing.Size($w, 36)
-        $btns[2].Location = New-Object System.Drawing.Point(20, 110)
-        $btns[2].Size = New-Object System.Drawing.Size($w, 36)
-        $btns[3].Location = New-Object System.Drawing.Point((20 + $w + 12), 110)
-        $btns[3].Size = New-Object System.Drawing.Size($w, 36)
-        $btns[4].Location = New-Object System.Drawing.Point(20, 154)
-        $btns[4].Size = New-Object System.Drawing.Size($w, 36)
-    })
-    return $p
-}
-
-function Refresh-Dashboard {
-    if (-not $script:Ui.DashServicePill) { return }
+function Get-GuiState {
     $svc = Get-ServiceInfo
     if ($svc.Installed) {
-        Set-PillState -Label $script:Ui.DashServicePill -Text (Get-ServiceStatusLabel $svc.Status) -Kind (Get-ServiceStatusKind $svc.Status)
+        $svcStatusLabel = Get-ServiceStatusLabel $svc.Status
+        $svcStatusKind = (Get-ServiceStatusKind $svc.Status).ToLowerInvariant()
     } else {
-        Set-PillState -Label $script:Ui.DashServicePill -Text $script:L.common.notInstalled -Kind 'Muted'
+        $svcStatusLabel = $script:L.common.notInstalled
+        $svcStatusKind = 'muted'
     }
-    $strat = $script:L.common.unknown
-    if ($svc.Strategy) { $strat = $svc.Strategy } elseif ($svc.Installed) { $strat = $script:L.service.noStrategy }
-    $script:Ui.DashServiceStrategy.Text = ('{0}: {1}' -f $script:L.dashboard.strategyLabel, $strat)
-    $proc = $script:L.common.notRunningShort
-    $procColor = $script:C.Muted
-    if ($svc.WinwsCount -gt 0) { $proc = $script:L.common.runningShort; $procColor = $script:C.GreenText }
-    $script:Ui.DashServiceProcess.Text = ('{0}: {1}' -f $script:L.dashboard.processLabel, $proc)
-    $script:Ui.DashServiceProcess.ForeColor = $procColor
+    if ($svc.WinDivertInstalled) {
+        $wdLabel = Get-ServiceStatusLabel $svc.WinDivertStatus
+        $wdKind = (Get-ServiceStatusKind $svc.WinDivertStatus).ToLowerInvariant()
+    } else {
+        $wdLabel = $script:L.common.notInstalled
+        $wdKind = 'muted'
+    }
+    $serviceObj = [ordered]@{
+        installed = [bool]$svc.Installed
+        status = [string]$svc.Status
+        statusLabel = [string]$svcStatusLabel
+        statusKind = [string]$svcStatusKind
+        startType = [int]$svc.StartType
+        startTypeLabel = [string](Get-StartTypeLabel ([int]$svc.StartType))
+        strategy = [string]$svc.Strategy
+        imagePath = [string]$svc.ImagePath
+        winDivertInstalled = [bool]$svc.WinDivertInstalled
+        winDivertStatus = [string]$svc.WinDivertStatus
+        winDivertStatusLabel = [string]$wdLabel
+        winDivertStatusKind = [string]$wdKind
+        winwsCount = [int]$svc.WinwsCount
+    }
 
-    $ai = Get-AiState
-    $script:Ui.DashAiActive.Text = $ai.Label
-    $hostsVal = $script:L.common.absent
-    if ($ai.HostsBlock) { $hostsVal = $script:L.common.present }
-    $script:Ui.DashAiHosts.Text = ('{0}: {1}' -f $script:L.dashboard.hostsBlockLabel, $hostsVal)
+    $strategyNames = @(Get-StrategyFiles)
+    $strategies = @()
+    foreach ($n in $strategyNames) {
+        $strategies += [ordered]@{
+            name = [string]$n
+            description = [string](Get-StrategyDescription $n)
+            recommended = ($n -eq $script:CanonicalStrategy)
+        }
+    }
+    $preselected = ''
+    if ($svc.Strategy -and ($strategyNames -contains [string]$svc.Strategy)) {
+        $preselected = [string]$svc.Strategy
+    } elseif ($strategyNames -contains $script:CanonicalStrategy) {
+        $preselected = $script:CanonicalStrategy
+    } elseif ($strategyNames.Count -gt 0) {
+        $preselected = [string]$strategyNames[0]
+    }
 
     $game = Get-GameFilterState
-    $modeLabel = Get-GameFilterModeLabel $game.Mode
-    $gameKind = 'Muted'
-    if ($game.Mode -ne 'disabled') { $gameKind = 'Ok' }
-    Set-PillState -Label $script:Ui.DashGamePill -Text $modeLabel -Kind $gameKind
-    $script:Ui.DashGameTcp.Text = ('{0}: {1}' -f $script:L.dashboard.tcpShort, $game.Tcp)
-    $script:Ui.DashGameUdp.Text = ('{0}: {1}' -f $script:L.dashboard.udpShort, $game.Udp)
+    $gameObj = [ordered]@{ mode = [string]$game.Mode; tcp = [string]$game.Tcp; udp = [string]$game.Udp }
 
-    $ipset = Get-IpSetState
-    $ipKind = 'Muted'
-    if ($ipset.Mode -eq 'loaded') { $ipKind = 'Ok' } elseif ($ipset.Mode -eq 'none') { $ipKind = 'Warn' }
-    Set-PillState -Label $script:Ui.DashIpSetPill -Text $ipset.Mode -Kind $ipKind
-    $script:Ui.DashIpSetLines.Text = ('{0}: {1}' -f $script:L.dashboard.linesLabel, $ipset.LineCount)
-    $modified = $script:L.ipset.noFile
-    if ($ipset.Modified) { $modified = $ipset.Modified }
-    $script:Ui.DashIpSetModified.Text = ('{0}: {1}' -f $script:L.ipset.modifiedLabel, $modified)
+    $ip = Get-IpSetState
+    $ipsetObj = [ordered]@{
+        mode = [string]$ip.Mode
+        lineCount = [int]$ip.LineCount
+        hasBackup = [bool]$ip.HasBackup
+        backupTime = [string]$ip.BackupTime
+        modified = [string]$ip.Modified
+        exists = [bool]$ip.Exists
+    }
 
-    $upd = Get-AutoUpdateState
-    if ($upd.Flag) {
-        Set-PillState -Label $script:Ui.DashUpdateFlag -Text $script:L.common.enabledF -Kind 'Ok'
-    } else {
-        Set-PillState -Label $script:Ui.DashUpdateFlag -Text $script:L.common.disabledF -Kind 'Muted'
+    $u = Get-AutoUpdateState
+    $updObj = [ordered]@{
+        flag = [bool]$u.Flag
+        task = [bool]$u.Task
+        local = [string]$u.Local
+        latest = [string]$u.Latest
+        lastResult = [string]$u.LastResult
+        lastResultRaw = [string]$u.LastResultRaw
+        lastCheck = [string]$u.LastCheck
+        backup = [string]$u.Backup
     }
-    if ($upd.Task) {
-        Set-PillState -Label $script:Ui.DashUpdateTask -Text $script:L.dashboard.taskPresent -Kind 'Ok'
-    } else {
-        $tKind = 'Muted'
-        if ($upd.Flag) { $tKind = 'Warn' }
-        Set-PillState -Label $script:Ui.DashUpdateTask -Text $script:L.dashboard.taskAbsent -Kind $tKind
+
+    $ai = Get-AiStateDetailed
+    $variants = @()
+    foreach ($k in $script:AiKeys) {
+        $variants += [ordered]@{
+            key = [string]$k
+            label = [string](Get-AiVariantLabel $k)
+            details = [string](Get-AiVariantDetails $k)
+        }
     }
-    $ver = ('{0}: {1}' -f $script:L.dashboard.versionLabel, $upd.Local)
-    if ($upd.Latest) { $ver += ('  /  {0}' -f $upd.Latest) }
-    $script:Ui.DashUpdateVersion.Text = $ver
-    $lastText = $script:L.autoupdate.noState
-    if ($upd.LastResult) {
-        $lastText = $upd.LastResult
-        if ($upd.LastCheck) { $lastText += (' - ' + $upd.LastCheck) }
+    $aiObj = [ordered]@{
+        key = [string]$ai.Key
+        label = [string]$ai.Label
+        hostsBlock = [bool]$ai.HostsBlock
+        rules = [int]$ai.Rules
+        doh = [int]$ai.Doh
+        variants = $variants
     }
-    $script:Ui.DashUpdateLast.Text = ('{0}: {1}' -f $script:L.dashboard.lastLabel, $lastText)
+
+    $fk = Get-FakesState
+    $filesArr = @()
+    foreach ($f in @($fk.Files)) {
+        $filesArr += [ordered]@{ name = [string]$f.Name; hash = [string]$f.Hash }
+    }
+    $fakesObj = [ordered]@{
+        discord = [string]$fk.Discord
+        game = [string]$fk.Game
+        discordExists = [bool]$fk.DiscordExists
+        gameExists = [bool]$fk.GameExists
+        files = $filesArr
+    }
+
+    return [ordered]@{
+        service = $serviceObj
+        strategies = $strategies
+        preselectedStrategy = $preselected
+        game = $gameObj
+        ipset = $ipsetObj
+        autoupdate = $updObj
+        ai = $aiObj
+        fakes = $fakesObj
+    }
 }
-
 # ---------------------------------------------------------------------------
-# Service page
+# Process helpers
 # ---------------------------------------------------------------------------
-
-function Select-Strategy {
-    param([string]$Name)
-    $script:SelectedStrategy = $Name
-    foreach ($row in $script:Ui.StrategyRows) {
-        $t = $row.Tag
-        if ($t -is [hashtable]) {
-            $t.Selected = ($t.Value -eq $Name)
-            $row.Invalidate()
-        }
-    }
-    if ($script:Ui.BtnInstall) {
-        $script:Ui.BtnInstall.Enabled = (-not [string]::IsNullOrEmpty($Name))
-    }
-}
-
-function Build-ServicePage {
-    $p = New-Page -Key 'service'
-    $root = $p.Root
-    [void](New-PageHeader -Root $root -Title $script:L.service.title -Subtitle $script:L.service.subtitle)
-
-    $card = New-PageCard -Root $root -Height 254
-    $script:Ui.ServiceCard = $card
-    [void](New-Label -Parent $card -Text $script:L.service.statusTitle -X 20 -Y 16 -W 300 -H 24 -Size 11 -Style 'Bold')
-    $btnRefresh = New-Button -Parent $card -Text $script:L.service.refreshButton -X ($card.Width - 152) -Y 12 -W 132 -H 28 -Kind 'Secondary' -Action 'service-refresh' -Anchor 'Top,Right'
-    $btnRefresh.Font = Get-UIFont -Size 8.5 -Style 'Bold'
-    $script:Ui.ServicePill = New-Pill -Parent $card -X 20 -Y 48 -W 176 -H 26 -Kind 'Muted'
-    $script:Ui.WinDivertPill = New-Pill -Parent $card -X 208 -Y 48 -W 176 -H 26 -Kind 'Muted'
-    $script:Ui.ProcessPill = New-Pill -Parent $card -X 396 -Y 48 -W 188 -H 26 -Kind 'Muted'
-    [void](New-Label -Parent $card -Text $script:L.service.strategyLabel -X 20 -Y 86 -W ($card.Width - 40) -H 18 -Size 8.5 -Color $script:C.Muted -Anchor 'Top,Left,Right')
-    $script:Ui.ServiceStrategy = New-Label -Parent $card -Text '' -X 20 -Y 103 -W ($card.Width - 40) -H 24 -Size 10 -Style 'Bold' -Anchor 'Top,Left,Right' -AutoEllipsis $true
-    [void](New-Label -Parent $card -Text $script:L.service.imagePathLabel -X 20 -Y 131 -W ($card.Width - 40) -H 18 -Size 8.5 -Color $script:C.Muted -Anchor 'Top,Left,Right')
-    $script:Ui.ServiceImagePath = New-Label -Parent $card -Text '' -X 20 -Y 148 -W ($card.Width - 40) -H 22 -Size 8.25 -Color $script:C.Text -Anchor 'Top,Left,Right' -AutoEllipsis $true -Family 'Consolas'
-    $script:Ui.ServiceStartType = New-Label -Parent $card -Text '' -X 20 -Y 176 -W ($card.Width - 40) -H 20 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right'
-    $script:Ui.BtnStart = New-Button -Parent $card -Text $script:L.service.startButton -X 20 -Y 202 -W 130 -H 36 -Kind 'Success' -Action 'service-start'
-    $script:Ui.BtnStop = New-Button -Parent $card -Text $script:L.service.stopButton -X 160 -Y 202 -W 130 -H 36 -Kind 'Secondary' -Action 'service-stop'
-    $script:Ui.BtnRestart = New-Button -Parent $card -Text $script:L.service.restartButton -X 300 -Y 202 -W 140 -H 36 -Kind 'Secondary' -Action 'service-restart'
-    $script:Ui.BtnRemove = New-Button -Parent $card -Text $script:L.service.removeButton -X 450 -Y 202 -W 160 -H 36 -Kind 'Danger' -Action 'service-remove'
-
-    $card2 = New-PageCard -Root $root -Height 400
-    $script:Ui.ServiceInstallCard = $card2
-    [void](New-Label -Parent $card2 -Text $script:L.service.installTitle -X 20 -Y 18 -W ($card2.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    $lblIntro = New-Label -Parent $card2 -Text $script:L.service.installText -X 20 -Y 44 -W ($card2.Width - 40) -H 36 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right'
-    [void](New-Label -Parent $card2 -Text $script:L.service.listLabel -X 20 -Y 86 -W 300 -H 20 -Size 9 -Style 'Bold' -Color $script:C.Muted)
-
-    $strategies = Get-StrategyFiles
-    $rows = @()
-    $y = 112
-    $rowW = $card2.Width - 40
-    $currentStrategy = ''
-    try {
-        $props = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\zapret' -ErrorAction Stop
-        if ($null -ne $props.'zapret-discord-youtube') { $currentStrategy = [string]$props.'zapret-discord-youtube' }
-    } catch { }
-    $preselect = ''
-    if ($currentStrategy -and ($strategies -contains $currentStrategy)) {
-        $preselect = $currentStrategy
-    } elseif ($currentStrategy -and ($strategies -contains ($currentStrategy + '.bat'))) {
-        $preselect = $currentStrategy + '.bat'
-    } elseif ($strategies -contains $script:CanonicalStrategy) {
-        $preselect = $script:CanonicalStrategy
-    } elseif ($strategies.Count -gt 0) {
-        $preselect = $strategies[0]
-    }
-    $script:SelectedStrategy = $preselect
-    foreach ($sname in $strategies) {
-        $row = New-SelectRow -Parent $card2 -X 20 -Y $y -W $rowW -H 68 -Title $sname -Details (Get-StrategyDescription $sname) -Value $sname -Selected ($sname -eq $preselect) -OnClick {
-            param($rowArgs)
-            Select-Strategy -Name $rowArgs.Value
-        }
-        $rows += $row
-        $y += 78
-    }
-    $script:Ui.StrategyRows = $rows
-    if ($strategies.Count -eq 0) {
-        [void](New-Label -Parent $card2 -Text $script:L.service.noSelection -X 20 -Y 114 -W 400 -H 22 -Size 9 -Color $script:C.YellowText)
-        $y = 144
-    }
-    $btnInstall = New-Button -Parent $card2 -Text $script:L.service.installButton -X 20 -Y $y -W 300 -H 38 -Kind 'Primary' -Action 'service-install'
-    $script:Ui.BtnInstall = $btnInstall
-    $btnInstall.Enabled = (-not [string]::IsNullOrEmpty($script:SelectedStrategy))
-    $note = New-Label -Parent $card2 -Text $script:L.service.note -X 20 -Y ($y + 48) -W ($card2.Width - 40) -H 20 -Size 8.5 -Color $script:C.Muted -Anchor 'Top,Left,Right'
-    $card2.Height = $y + 48 + 24 + 14
-    $card2.Add_Resize({
-        param($s, $e)
-        foreach ($row in $script:Ui.StrategyRows) {
-            if ($row -and -not $row.IsDisposed) {
-                $row.Width = [Math]::Max(200, $s.ClientSize.Width - 40)
-            }
-        }
-    })
-    return $p
-}
-
-function Refresh-ServicePage {
-    if (-not $script:Ui.ServicePill) { return }
-    $info = Get-ServiceInfo
-    if ($info.Installed) {
-        Set-PillState -Label $script:Ui.ServicePill -Text ('zapret: ' + (Get-ServiceStatusLabel $info.Status)) -Kind (Get-ServiceStatusKind $info.Status)
-    } else {
-        Set-PillState -Label $script:Ui.ServicePill -Text ('zapret: ' + $script:L.common.notInstalled) -Kind 'Muted'
-    }
-    if ($info.WinDivertInstalled) {
-        $wdLabel = Get-ServiceStatusLabel $info.WinDivertStatus
-        $wdKind = Get-ServiceStatusKind $info.WinDivertStatus
-        Set-PillState -Label $script:Ui.WinDivertPill -Text ('WinDivert: ' + $wdLabel) -Kind $wdKind
-    } else {
-        Set-PillState -Label $script:Ui.WinDivertPill -Text ('WinDivert: ' + $script:L.common.notInstalled) -Kind 'Muted'
-    }
-    if ($info.WinwsCount -gt 0) {
-        Set-PillState -Label $script:Ui.ProcessPill -Text ('winws.exe: ' + $script:L.common.runningShort) -Kind 'Ok'
-    } else {
-        Set-PillState -Label $script:Ui.ProcessPill -Text ('winws.exe: ' + $script:L.common.notRunningShort) -Kind 'Muted'
-    }
-    $strat = $script:L.common.unknown
-    if ($info.Strategy) { $strat = $info.Strategy } elseif ($info.Installed) { $strat = $script:L.service.noStrategy }
-    $script:Ui.ServiceStrategy.Text = $strat
-    if ($info.ImagePath) {
-        $script:Ui.ServiceImagePath.Text = $info.ImagePath
-        if ($script:Ui.ToolTip) { $script:Ui.ToolTip.SetToolTip($script:Ui.ServiceImagePath, $info.ImagePath) }
-    } else {
-        $script:Ui.ServiceImagePath.Text = '-'
-    }
-    $script:Ui.ServiceStartType.Text = ('{0}: {1}' -f $script:L.service.startTypeLabel, (Get-StartTypeLabel $info.StartType))
-    $script:Ui.BtnStart.Enabled = ($info.Installed -and $info.Status -ne 'Running')
-    $script:Ui.BtnStop.Enabled = ($info.Installed -and ($info.Status -eq 'Running' -or $info.WinwsCount -gt 0))
-    $script:Ui.BtnRestart.Enabled = ($info.Installed)
-    $script:Ui.BtnRemove.Enabled = ($info.Installed -or $info.WinDivertInstalled -or $info.WinwsCount -gt 0)
-}
-
-# ---------------------------------------------------------------------------
-# Game filter page
-# ---------------------------------------------------------------------------
-
-function Update-GameModeButtons {
-    if (-not $script:Ui.GameModeButtons) { return }
-    foreach ($k in $script:Ui.GameModeButtons.Keys) {
-        $btn = $script:Ui.GameModeButtons[$k]
-        if ($k -eq $script:GameUiMode) {
-            Set-ButtonStyle -Button $btn -Kind 'Primary'
-        } else {
-            Set-ButtonStyle -Button $btn -Kind 'Secondary'
-        }
-    }
-}
-
-function Set-GameMode {
-    param([string]$Mode)
-    if (@('disabled', 'all', 'tcp', 'udp') -notcontains $Mode) { return }
-    $script:GameUiMode = $Mode
-    Update-GameModeButtons
-}
-
-function Build-GamePage {
-    $p = New-Page -Key 'game'
-    $root = $p.Root
-    [void](New-PageHeader -Root $root -Title $script:L.game.title -Subtitle $script:L.game.subtitle)
-
-    $card = New-PageCard -Root $root -Height 180
-    [void](New-Label -Parent $card -Text $script:L.game.currentTitle -X 20 -Y 16 -W ($card.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    $script:Ui.GameCurrentMode = Add-KeyValueLine -Parent $card -X 20 -Y 46 -W ($card.Width - 40) -Label $script:L.game.modeLabel -Value '' -ValueBold $true
-    $script:Ui.GameCurrentTcp = Add-KeyValueLine -Parent $card -X 20 -Y 84 -W ($card.Width - 40) -Label $script:L.game.tcpLabel -Value ''
-    $script:Ui.GameCurrentUdp = Add-KeyValueLine -Parent $card -X 20 -Y 122 -W ($card.Width - 40) -Label $script:L.game.udpLabel -Value ''
-
-    $card2 = New-PageCard -Root $root -Height 312
-    [void](New-Label -Parent $card2 -Text $script:L.game.settingsTitle -X 20 -Y 16 -W ($card2.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    [void](New-Label -Parent $card2 -Text $script:L.game.modeLabel -X 20 -Y 46 -W 300 -H 20 -Size 9.5 -Style 'Bold')
-    $modeKeys = @('disabled', 'all', 'tcp', 'udp')
-    $modeLabels = @($script:L.game.modeDisabled, $script:L.game.modeAll, $script:L.game.modeTcp, $script:L.game.modeUdp)
-    $script:Ui.GameModeButtons = @{}
-    for ($i = 0; $i -lt $modeKeys.Count; $i++) {
-        $mk = $modeKeys[$i]
-        $btn = New-Button -Parent $card2 -Text $modeLabels[$i] -X (20 + $i * 190) -Y 68 -W 180 -H 36 -Kind 'Secondary' -Action ''
-        $btn.AccessibleName = $mk
-        $btn.Add_Click({ param($s, $e) Set-GameMode $s.AccessibleName })
-        $script:Ui.GameModeButtons[$mk] = $btn
-    }
-    [void](New-Label -Parent $card2 -Text $script:L.game.tcpLabel -X 20 -Y 118 -W 280 -H 20 -Size 9.5 -Style 'Bold')
-    [void](New-Label -Parent $card2 -Text $script:L.game.udpLabel -X 320 -Y 118 -W 280 -H 20 -Size 9.5 -Style 'Bold')
-    $tcpInput = New-TextInput -Parent $card2 -X 20 -Y 142 -W 280 -H 36 -FontFamily 'Consolas' -FontSize 10
-    $udpInput = New-TextInput -Parent $card2 -X 320 -Y 142 -W 280 -H 36 -FontFamily 'Consolas' -FontSize 10
-    $script:Ui.GameTcpBox = $tcpInput.Box
-    $script:Ui.GameUdpBox = $udpInput.Box
-    $hint = New-Label -Parent $card2 -Text $script:L.game.rangeHint -X 20 -Y 188 -W ($card2.Width - 40) -H 34 -Size 8.5 -Color $script:C.Muted -Anchor 'Top,Left,Right'
-    $script:Ui.GameHint = $hint
-    $btnReset = New-Button -Parent $card2 -Text $script:L.game.reset -X 20 -Y 232 -W 240 -H 36 -Kind 'Secondary' -Action 'game-reset'
-    $btnSave = New-Button -Parent $card2 -Text $script:L.game.save -X 272 -Y 232 -W 240 -H 36 -Kind 'Primary' -Action 'game-save'
-    [void](New-Label -Parent $card2 -Text $script:L.game.note -X 20 -Y 276 -W ($card2.Width - 40) -H 20 -Size 8.5 -Color $script:C.Muted -Anchor 'Top,Left,Right')
-    return $p
-}
-
-function Refresh-GamePage {
-    if (-not $script:Ui.GameCurrentMode) { return }
-    $state = Get-GameFilterState
-    $script:GameUiMode = $state.Mode
-    $script:Ui.GameTcpBox.Text = $state.Tcp
-    $script:Ui.GameUdpBox.Text = $state.Udp
-    $script:Ui.GameCurrentMode.Text = Get-GameFilterModeLabel $state.Mode
-    if ($state.Mode -eq 'disabled') { $script:Ui.GameCurrentMode.ForeColor = $script:C.Muted } else { $script:Ui.GameCurrentMode.ForeColor = $script:C.GreenText }
-    $script:Ui.GameCurrentTcp.Text = $state.Tcp
-    $script:Ui.GameCurrentUdp.Text = $state.Udp
-    Update-GameModeButtons
-}
-
-# ---------------------------------------------------------------------------
-# IPSet page
-# ---------------------------------------------------------------------------
-
-function Build-IpSetPage {
-    $p = New-Page -Key 'ipset'
-    $root = $p.Root
-    [void](New-PageHeader -Root $root -Title $script:L.ipset.title -Subtitle $script:L.ipset.subtitle)
-
-    $card = New-PageCard -Root $root -Height 206
-    [void](New-Label -Parent $card -Text $script:L.ipset.currentTitle -X 20 -Y 16 -W ($card.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    $script:Ui.IpSetPill = New-Pill -Parent $card -X 20 -Y 48 -W 150 -H 26 -Kind 'Muted'
-    $script:Ui.IpSetLines = Add-KeyValueLine -Parent $card -X 190 -Y 46 -W ($card.Width - 230) -Label $script:L.ipset.linesLabel -Value '' -ValueBold $true
-    $script:Ui.IpSetBackup = Add-KeyValueLine -Parent $card -X 20 -Y 86 -W ($card.Width - 40) -Label $script:L.ipset.backupLabel -Value ''
-    $script:Ui.IpSetModified = Add-KeyValueLine -Parent $card -X 20 -Y 124 -W ($card.Width - 40) -Label $script:L.ipset.modifiedLabel -Value ''
-
-    $card2 = New-PageCard -Root $root -Height 122
-    [void](New-Label -Parent $card2 -Text $script:L.ipset.switchTitle -X 20 -Y 16 -W ($card2.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    $script:Ui.IpSetSwitchButtons = @{}
-    $targets = @('loaded', 'none', 'any')
-    for ($i = 0; $i -lt $targets.Count; $i++) {
-        $target = $targets[$i]
-        $btn = New-Button -Parent $card2 -Text ($script:L.ipset.switchTo -f $target) -X (20 + $i * 246) -Y 52 -W 236 -H 38 -Kind 'Secondary' -Action ('ipset-switch:' + $target)
-        $script:Ui.IpSetSwitchButtons[$target] = $btn
-    }
-
-    $card3 = New-PageCard -Root $root -Height 166
-    [void](New-Label -Parent $card3 -Text $script:L.ipset.updateTitle -X 20 -Y 16 -W ($card3.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    [void](New-Label -Parent $card3 -Text $script:L.ipset.updateText -X 20 -Y 44 -W ($card3.Width - 40) -H 46 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right')
-    [void](New-Button -Parent $card3 -Text $script:L.ipset.updateButton -X 20 -Y 102 -W 260 -H 38 -Kind 'Primary' -Action 'ipset-update')
-
-    $card4 = New-PageCard -Root $root -Height 178
-    [void](New-Label -Parent $card4 -Text $script:L.hosts.title -X 20 -Y 16 -W ($card4.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    [void](New-Label -Parent $card4 -Text $script:L.hosts.descText -X 20 -Y 44 -W ($card4.Width - 40) -H 56 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right')
-    [void](New-Button -Parent $card4 -Text $script:L.hosts.checkButton -X 20 -Y 114 -W 260 -H 38 -Kind 'Primary' -Action 'hosts-update')
-    return $p
-}
-
-function Refresh-IpSetPage {
-    if (-not $script:Ui.IpSetPill) { return }
-    $st = Get-IpSetState
-    $kind = 'Muted'
-    if ($st.Mode -eq 'loaded') { $kind = 'Ok' } elseif ($st.Mode -eq 'none') { $kind = 'Warn' }
-    Set-PillState -Label $script:Ui.IpSetPill -Text $st.Mode -Kind $kind
-    $script:Ui.IpSetLines.Text = [string]$st.LineCount
-    if ($st.HasBackup) {
-        $script:Ui.IpSetBackup.Text = ('{0} ({1})' -f $script:L.common.present, $st.BackupTime)
-    } else {
-        $script:Ui.IpSetBackup.Text = $script:L.common.absent
-    }
-    if ($st.Modified) { $script:Ui.IpSetModified.Text = $st.Modified } else { $script:Ui.IpSetModified.Text = $script:L.ipset.noFile }
-    foreach ($target in $script:Ui.IpSetSwitchButtons.Keys) {
-        $btn = $script:Ui.IpSetSwitchButtons[$target]
-        $enabled = ($target -ne $st.Mode)
-        if ($target -eq 'loaded' -and -not $st.HasBackup) { $enabled = $false }
-        $btn.Enabled = $enabled
-        if ($script:Ui.ToolTip) {
-            if ($target -eq 'loaded' -and -not $st.HasBackup) {
-                $script:Ui.ToolTip.SetToolTip($btn, $script:L.ipset.switchNoBackup)
-            } else {
-                $script:Ui.ToolTip.SetToolTip($btn, '')
-            }
-        }
-    }
-}
-
-# ---------------------------------------------------------------------------
-# Auto-update page
-# ---------------------------------------------------------------------------
-
-function Build-AutoUpdatePage {
-    $p = New-Page -Key 'autoupdate'
-    $root = $p.Root
-    [void](New-PageHeader -Root $root -Title $script:L.autoupdate.title -Subtitle $script:L.autoupdate.subtitle)
-
-    $card = New-PageCard -Root $root -Height 214
-    [void](New-Label -Parent $card -Text $script:L.autoupdate.statusTitle -X 20 -Y 16 -W ($card.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    $script:Ui.UpdateFlagPill = New-Pill -Parent $card -X 20 -Y 48 -W 190 -H 26 -Kind 'Muted'
-    $script:Ui.UpdateTaskPill = New-Pill -Parent $card -X 220 -Y 48 -W 230 -H 26 -Kind 'Muted'
-    $script:Ui.UpdateLocal = Add-KeyValueLine -Parent $card -X 20 -Y 86 -W ($card.Width - 40) -Label $script:L.autoupdate.localLabel -Value '' -ValueBold $true
-    $script:Ui.UpdateLast = Add-KeyValueLine -Parent $card -X 20 -Y 122 -W ($card.Width - 40) -Label $script:L.autoupdate.lastLabel -Value ''
-    $script:Ui.UpdateBackup = Add-KeyValueLine -Parent $card -X 20 -Y 158 -W ($card.Width - 40) -Label $script:L.autoupdate.backupLabel -Value ''
-
-    $card2 = New-PageCard -Root $root -Height 262
-    [void](New-Label -Parent $card2 -Text $script:L.autoupdate.manualTitle -X 20 -Y 16 -W ($card2.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    $btns = @()
-    $btns += New-Button -Parent $card2 -Text $script:L.autoupdate.enableButton -X 20 -Y 48 -W 300 -H 36 -Kind 'Success' -Action 'update-enable'
-    $btns += New-Button -Parent $card2 -Text $script:L.autoupdate.disableButton -X 340 -Y 48 -W 300 -H 36 -Kind 'Danger' -Action 'update-disable'
-    $btns += New-Button -Parent $card2 -Text $script:L.autoupdate.checkButton -X 20 -Y 96 -W 300 -H 36 -Kind 'Primary' -Action 'update-check'
-    $btns += New-Button -Parent $card2 -Text $script:L.autoupdate.installButton -X 340 -Y 96 -W 300 -H 36 -Kind 'Secondary' -Action 'update-install'
-    $btns += New-Button -Parent $card2 -Text $script:L.autoupdate.logButton -X 20 -Y 144 -W 300 -H 36 -Kind 'Secondary' -Action 'update-log'
-    $btns += New-Button -Parent $card2 -Text $script:L.autoupdate.folderButton -X 340 -Y 144 -W 300 -H 36 -Kind 'Secondary' -Action 'update-folder'
-    $script:Ui.UpdateButtons = $btns
-    $card2.Add_Resize({
-        param($s, $e)
-        $arr = $script:Ui.UpdateButtons
-        if (-not $arr -or $arr.Count -lt 6) { return }
-        $w = [Math]::Max(150, [int](($s.ClientSize.Width - 40 - 12) / 2))
-        for ($i = 0; $i -lt 6; $i++) {
-            $col = $i % 2
-            $row = [int][Math]::Floor($i / 2)
-            $arr[$i].Location = New-Object System.Drawing.Point((20 + $col * ($w + 12)), (48 + $row * 48))
-            $arr[$i].Size = New-Object System.Drawing.Size($w, 36)
-        }
-    })
-    $note = New-Label -Parent $card2 -Text $script:L.autoupdate.installNote -X 20 -Y 196 -W ($card2.Width - 40) -H 46 -Size 8.5 -Color $script:C.Muted -Anchor 'Top,Left,Right'
-
-    $card3 = New-PageCard -Root $root -Height 164
-    [void](New-Label -Parent $card3 -Text $script:L.autoupdate.descTitle -X 20 -Y 16 -W ($card3.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    [void](New-Label -Parent $card3 -Text $script:L.autoupdate.descText -X 20 -Y 44 -W ($card3.Width - 40) -H 100 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right')
-    return $p
-}
-
-function Refresh-AutoUpdatePage {
-    if (-not $script:Ui.UpdateFlagPill) { return }
-    $st = Get-AutoUpdateState
-    if ($st.Flag) {
-        Set-PillState -Label $script:Ui.UpdateFlagPill -Text ('{0}: {1}' -f $script:L.autoupdate.flagLabel, $script:L.common.enabled) -Kind 'Ok'
-    } else {
-        Set-PillState -Label $script:Ui.UpdateFlagPill -Text ('{0}: {1}' -f $script:L.autoupdate.flagLabel, $script:L.common.disabled) -Kind 'Muted'
-    }
-    if ($st.Task) {
-        Set-PillState -Label $script:Ui.UpdateTaskPill -Text ('{0}: {1}' -f $script:L.autoupdate.taskLabel, $script:L.common.present) -Kind 'Ok'
-    } else {
-        $kind = 'Muted'
-        if ($st.Flag) { $kind = 'Warn' }
-        Set-PillState -Label $script:Ui.UpdateTaskPill -Text ('{0}: {1}' -f $script:L.autoupdate.taskLabel, $script:L.common.absent) -Kind $kind
-    }
-    $localText = $st.Local
-    if ($st.Latest) { $localText += ('  /  ' + $st.Latest) }
-    $script:Ui.UpdateLocal.Text = $localText
-    if ($st.LastResult) {
-        $last = $st.LastResult
-        if ($st.LastCheck) { $last += (' - ' + $st.LastCheck) }
-        $script:Ui.UpdateLast.Text = $last
-    } else {
-        $script:Ui.UpdateLast.Text = $script:L.autoupdate.noState
-    }
-    if ($st.Backup) { $script:Ui.UpdateBackup.Text = $st.Backup } else { $script:Ui.UpdateBackup.Text = $script:L.autoupdate.noState }
-    if ($script:Ui.UpdateButtons -and $script:Ui.UpdateButtons.Count -ge 6) {
-        $script:Ui.UpdateButtons[0].Enabled = (-not ($st.Flag -and $st.Task))
-        $script:Ui.UpdateButtons[1].Enabled = $st.Flag
-    }
-}
-
-# ---------------------------------------------------------------------------
-# AI Region Bypass page
-# ---------------------------------------------------------------------------
-
-function Select-AiVariant {
-    param([string]$Key)
-    $script:SelectedAiVariant = $Key
-    foreach ($row in $script:Ui.AiRows) {
-        $t = $row.Tag
-        if ($t -is [hashtable]) {
-            $t.Selected = ($t.Value -eq $Key)
-            $row.Invalidate()
-        }
-    }
-    if ($script:Ui.BtnAiApply) {
-        $script:Ui.BtnAiApply.Enabled = (-not [string]::IsNullOrEmpty($Key))
-    }
-    if ($script:Ui.AiSelectedLabel) {
-        if ($Key) {
-            $script:Ui.AiSelectedLabel.Text = ($script:L.ai.selectedLabel -f (Get-AiVariantLabel $Key))
-        } else {
-            $script:Ui.AiSelectedLabel.Text = ($script:L.ai.selectedLabel -f $script:L.ai.selectedNone)
-        }
-    }
-}
-
-function Build-AiPage {
-    $p = New-Page -Key 'ai'
-    $root = $p.Root
-    [void](New-PageHeader -Root $root -Title $script:L.ai.title -Subtitle $script:L.ai.subtitle)
-
-    $card = New-PageCard -Root $root -Height 196
-    [void](New-Label -Parent $card -Text $script:L.ai.currentTitle -X 20 -Y 16 -W ($card.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    [void](New-Label -Parent $card -Text $script:L.ai.activeVariant -X 20 -Y 46 -W ($card.Width - 40) -H 18 -Size 8.5 -Color $script:C.Muted -Anchor 'Top,Left,Right')
-    $script:Ui.AiActiveValue = New-Label -Parent $card -Text '' -X 20 -Y 63 -W ($card.Width - 40) -H 26 -Size 11 -Style 'Bold' -Color $script:C.AccentLight -Anchor 'Top,Left,Right' -AutoEllipsis $true
-    $script:Ui.AiHostsPill = New-Pill -Parent $card -X 20 -Y 100 -W 160 -H 26 -Kind 'Muted'
-    $script:Ui.AiRulesPill = New-Pill -Parent $card -X 190 -Y 100 -W 180 -H 26 -Kind 'Muted'
-    $script:Ui.AiDohPill = New-Pill -Parent $card -X 380 -Y 100 -W 180 -H 26 -Kind 'Muted'
-    $script:Ui.BtnAiDiag = New-Button -Parent $card -Text $script:L.ai.diagButton -X 20 -Y 142 -W 170 -H 36 -Kind 'Secondary' -Action 'ai-diag'
-    $script:Ui.BtnAiDisable = New-Button -Parent $card -Text $script:L.ai.disableButton -X 202 -Y 142 -W 220 -H 36 -Kind 'Danger' -Action 'ai-disable'
-
-    $card2 = New-PageCard -Root $root -Height 606
-    $script:Ui.AiVariantsCard = $card2
-    [void](New-Label -Parent $card2 -Text $script:L.ai.variantsTitle -X 20 -Y 16 -W ($card2.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    [void](New-Label -Parent $card2 -Text $script:L.ai.variantsHint -X 20 -Y 42 -W ($card2.Width - 40) -H 20 -Size 8.5 -Color $script:C.Muted -Anchor 'Top,Left,Right')
-    $rows = @()
-    $y = 72
-    $rowW = $card2.Width - 40
-    foreach ($key in $script:AiKeys) {
-        $row = New-SelectRow -Parent $card2 -X 20 -Y $y -W $rowW -H 84 -Title (Get-AiVariantLabel $key) -Details (Get-AiVariantDetails $key) -Value $key -Selected $false -Badge '' -BadgeKind 'Ok' -TitleSize 10 -DetailsWrap $true -OnClick {
-            param($rowArgs)
-            Select-AiVariant -Key $rowArgs.Value
-        }
-        $rows += $row
-        $y += 94
-    }
-    $script:Ui.AiRows = $rows
-    $applyY = $y + 4
-    $script:Ui.BtnAiApply = New-Button -Parent $card2 -Text $script:L.ai.applyButton -X 20 -Y $applyY -W 260 -H 38 -Kind 'Primary' -Action 'ai-apply'
-    $script:Ui.BtnAiApply.Enabled = $false
-    $script:Ui.AiSelectedLabel = New-Label -Parent $card2 -Text '' -X 292 -Y ($applyY + 9) -W ($card2.Width - 312) -H 22 -Size 9 -Color $script:C.Muted -Anchor 'Top,Left,Right' -AutoEllipsis $true
-    $card2.Height = $applyY + 38 + 18
-    $card2.Add_Resize({
-        param($s, $e)
-        foreach ($row in $script:Ui.AiRows) {
-            if ($row -and -not $row.IsDisposed) {
-                $row.Width = [Math]::Max(240, $s.ClientSize.Width - 40)
-            }
-        }
-    })
-
-    $card3 = New-PageCard -Root $root -Height 180
-    [void](New-Label -Parent $card3 -Text $script:L.ai.notesTitle -X 20 -Y 16 -W ($card3.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    [void](New-Label -Parent $card3 -Text $script:L.ai.notesText -X 20 -Y 44 -W ($card3.Width - 40) -H 120 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right')
-    return $p
-}
-
-function Refresh-AiPage {
-    if (-not $script:Ui.AiActiveValue) { return }
-    $st = Get-AiStateDetailed
-    $activeKey = $st.Key
-    if ($activeKey -and $activeKey -ne 'disabled') {
-        $script:Ui.AiActiveValue.Text = $st.Label
-        $script:Ui.AiActiveValue.ForeColor = $script:C.AccentLight
-    } else {
-        $script:Ui.AiActiveValue.Text = $script:L.common.disabledF
-        $script:Ui.AiActiveValue.ForeColor = $script:C.Muted
-    }
-    $hostsText = $script:L.common.absent
-    $hostsKind = 'Muted'
-    if ($st.HostsBlock) { $hostsText = $script:L.common.present; $hostsKind = 'Ok' }
-    Set-PillState -Label $script:Ui.AiHostsPill -Text ($script:L.ai.hostsPill -f $hostsText) -Kind $hostsKind
-
-    $rulesText = $script:L.ai.unknownCount
-    $rulesKind = 'Muted'
-    if ($st.Rules -ge 0) { $rulesText = [string]$st.Rules; if ($st.Rules -gt 0) { $rulesKind = 'Accent' } }
-    Set-PillState -Label $script:Ui.AiRulesPill -Text ($script:L.ai.rulesPill -f $rulesText) -Kind $rulesKind
-
-    $dohText = $script:L.ai.unknownCount
-    $dohKind = 'Muted'
-    if ($st.Doh -ge 0) { $dohText = [string]$st.Doh; if ($st.Doh -gt 0) { $dohKind = 'Accent' } }
-    Set-PillState -Label $script:Ui.AiDohPill -Text ($script:L.ai.dohPill -f $dohText) -Kind $dohKind
-
-    if (-not $script:SelectedAiVariant -and $activeKey -and $activeKey -ne 'disabled' -and ($script:AiKeys -contains $activeKey)) {
-        $script:SelectedAiVariant = $activeKey
-    }
-    foreach ($row in $script:Ui.AiRows) {
-        $t = $row.Tag
-        if ($t -isnot [hashtable]) { continue }
-        if ($t.Value -eq $activeKey) {
-            $t.Badge = $script:L.ai.activeBadge
-            $t.BadgeKind = 'Ok'
-        } else {
-            $t.Badge = ''
-        }
-        $t.Selected = ($t.Value -eq $script:SelectedAiVariant)
-        $row.Invalidate()
-    }
-    if ($script:SelectedAiVariant) {
-        Select-AiVariant -Key $script:SelectedAiVariant
-    } else {
-        if ($script:Ui.BtnAiApply) { $script:Ui.BtnAiApply.Enabled = $false }
-        if ($script:Ui.AiSelectedLabel) { $script:Ui.AiSelectedLabel.Text = ($script:L.ai.selectedLabel -f $script:L.ai.selectedNone) }
-    }
-}
-
-# ---------------------------------------------------------------------------
-# Diagnostics
-# ---------------------------------------------------------------------------
-
-function New-DiagRow {
-    param($Parent, [int]$X = 0, [int]$Y = 0, [int]$W = 400, [int]$H = 56, [string]$Status = 'info', [string]$Title = '', [string]$Text = '')
-    $p = New-Object System.Windows.Forms.Panel
-    $p.BackColor = $script:C.Card2
-    $p.Location = New-Object System.Drawing.Point($X, $Y)
-    $p.Size = New-Object System.Drawing.Size($W, $H)
-    $p.Tag = @{ Status = $Status; Title = $Title; Text = $Text }
-    $p.Add_Resize({ param($s, $e) Set-RoundedRegion -Control $s -Radius 8 })
-    $p.Add_Paint({
-        param($s, $e)
-        $t = $s.Tag
-        if ($t -isnot [hashtable]) { return }
-        $g = $e.Graphics
-        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-        $w = $s.Width
-        $h = $s.Height
-        $d = 16
-        $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-        $path.AddArc(0, 0, $d, $d, 180, 90)
-        $path.AddArc(($w - $d), 0, $d, $d, 270, 90)
-        $path.AddArc(($w - $d), ($h - $d), $d, $d, 0, 90)
-        $path.AddArc(0, ($h - $d), $d, $d, 90, 90)
-        $path.CloseFigure()
-        $brBg = New-Object System.Drawing.SolidBrush($script:C.Card2)
-        $g.FillPath($brBg, $path)
-        $brBg.Dispose()
-        $path.Dispose()
-
-        $dotColor = $script:C.AccentLight
-        $pillText = $script:L.diag.resInfo
-        $pillBg = $script:C.BlueBg
-        $pillFg = $script:C.AccentLight
-        switch ($t.Status) {
-            'ok' {
-                $dotColor = $script:C.GreenText
-                $pillText = $script:L.diag.resOk
-                $pillBg = $script:C.GreenBg
-                $pillFg = $script:C.GreenText
-            }
-            'warn' {
-                $dotColor = $script:C.YellowText
-                $pillText = $script:L.diag.resWarn
-                $pillBg = $script:C.YellowBg
-                $pillFg = $script:C.YellowText
-            }
-            'error' {
-                $dotColor = $script:C.RedText
-                $pillText = $script:L.diag.resErr
-                $pillBg = $script:C.RedBg
-                $pillFg = $script:C.RedText
-            }
-        }
-        $dotBrush = New-Object System.Drawing.SolidBrush($dotColor)
-        $g.FillEllipse($dotBrush, 16, 12, 10, 10)
-        $dotBrush.Dispose()
-        $pillW = 96
-        $pillH = 22
-        $pillX = $w - 16 - $pillW
-        $pillY = [int](($h - $pillH) / 2)
-        $bpath = New-Object System.Drawing.Drawing2D.GraphicsPath
-        $bpath.AddArc($pillX, $pillY, 12, 12, 180, 90)
-        $bpath.AddArc(($pillX + $pillW - 12), $pillY, 12, 12, 270, 90)
-        $bpath.AddArc(($pillX + $pillW - 12), ($pillY + $pillH - 12), 12, 12, 0, 90)
-        $bpath.AddArc($pillX, ($pillY + $pillH - 12), 12, 12, 90, 90)
-        $bpath.CloseFigure()
-        $pbr = New-Object System.Drawing.SolidBrush($pillBg)
-        $g.FillPath($pbr, $bpath)
-        $pbr.Dispose()
-        $bpath.Dispose()
-        $pf = Get-UIFont -Size 8 -Style 'Bold'
-        $pfgBrush = New-Object System.Drawing.SolidBrush($pillFg)
-        $psf = New-Object System.Drawing.StringFormat
-        $psf.Alignment = [System.Drawing.StringAlignment]::Center
-        $psf.LineAlignment = [System.Drawing.StringAlignment]::Center
-        $prect = New-Object System.Drawing.RectangleF($pillX, $pillY, $pillW, $pillH)
-        $g.DrawString($pillText, $pf, $pfgBrush, $prect, $psf)
-        $psf.Dispose()
-        $pfgBrush.Dispose()
-
-        $textW = [Math]::Max(60, $w - 36 - $pillW - 28)
-        $tf = Get-UIFont -Size 9.5 -Style 'Bold'
-        $tbrush = New-Object System.Drawing.SolidBrush($script:C.Text)
-        $tsf = New-Object System.Drawing.StringFormat
-        $tsf.Trimming = [System.Drawing.StringTrimming]::EllipsisCharacter
-        $tsf.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
-        $g.DrawString($t.Title, $tf, $tbrush, (New-Object System.Drawing.RectangleF(36, 7, $textW, 20)), $tsf)
-        $tsf.Dispose()
-        $tbrush.Dispose()
-        $df = Get-UIFont -Size 8.5 -Style 'Regular'
-        $dbrush = New-Object System.Drawing.SolidBrush($script:C.Muted)
-        $dsf = New-Object System.Drawing.StringFormat
-        $dsf.Trimming = [System.Drawing.StringTrimming]::EllipsisCharacter
-        $dsf.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
-        $g.DrawString($t.Text, $df, $dbrush, (New-Object System.Drawing.RectangleF(36, 28, $textW, 20)), $dsf)
-        $dsf.Dispose()
-        $dbrush.Dispose()
-    })
-    if ($Parent) { $Parent.Controls.Add($p) }
-    Set-RoundedRegion -Control $p -Radius 8
-    return $p
-}
-
-function Add-DiagItem {
-    param($List, [string]$Status, [string]$Title, [string]$Text)
-    $List.Add(@{ Status = $Status; Title = $Title; Text = $Text })
-}
-
-function Invoke-DiagnosticsRun {
-    $c = $script:L.diag.checks
-    $results = New-Object 'System.Collections.Generic.List[object]'
-
-    # Base Filtering Engine
-    $bfeOk = $false
-    try {
-        $bfe = Get-Service -Name 'BFE' -ErrorAction Stop
-        $bfeOk = ($bfe.Status -eq 'Running')
-    } catch { $bfeOk = $false }
-    if ($bfeOk) { Add-DiagItem -List $results -Status 'ok' -Title $c.bfe -Text $c.bfeOk }
-    else { Add-DiagItem -List $results -Status 'error' -Title $c.bfe -Text $c.bfeBad }
-
-    # System proxy
-    $proxyOn = $false
-    $proxyServer = ''
-    try {
-        $inet = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction Stop
-        if ($inet.ProxyEnable -eq 1) {
-            $proxyOn = $true
-            if ($null -ne $inet.ProxyServer) { $proxyServer = [string]$inet.ProxyServer }
-        }
-    } catch { }
-    if ($proxyOn) { Add-DiagItem -List $results -Status 'warn' -Title $c.proxy -Text ($c.proxyWarn -f $proxyServer) }
-    else { Add-DiagItem -List $results -Status 'ok' -Title $c.proxy -Text $c.proxyOk }
-
-    # TCP timestamps
-    $tsOk = $false
-    try {
-        $tsOut = (& netsh interface tcp show global 2>$null | Out-String)
-        $tsLine = @(($tsOut -split "`r?`n") | Where-Object { $_ -match '(?i)timestamps' } | Select-Object -First 1)
-        if ($tsLine.Count -gt 0) {
-            $tsOk = ($tsLine[0] -match '(?i)enabled')
-        }
-    } catch { }
-    if ($tsOk) { Add-DiagItem -List $results -Status 'ok' -Title $c.timestamps -Text $c.timestampsOk }
-    else { Add-DiagItem -List $results -Status 'warn' -Title $c.timestamps -Text $c.timestampsWarn }
-
-    # Adguard
-    $adg = @(Get-Process -Name 'AdguardSvc' -ErrorAction SilentlyContinue)
-    if ($adg.Count -gt 0) { Add-DiagItem -List $results -Status 'error' -Title $c.adguard -Text $c.adguardBad }
-    else { Add-DiagItem -List $results -Status 'ok' -Title $c.adguard -Text $c.adguardOk }
-
-    # Services list for several checks
-    $allServices = @()
-    try { $allServices = @(Get-Service -ErrorAction SilentlyContinue) } catch { }
-
-    $killerFound = @($allServices | Where-Object { $_.Name -match '(?i)killer' -or $_.DisplayName -match '(?i)killer' })
-    if ($killerFound.Count -gt 0) { Add-DiagItem -List $results -Status 'error' -Title $c.killer -Text $c.killerBad }
-    else { Add-DiagItem -List $results -Status 'ok' -Title $c.killer -Text $c.killerOk }
-
-    $intelFound = @($allServices | Where-Object {
-        $hay = ('{0} {1}' -f $_.Name, $_.DisplayName)
-        ($hay -match '(?i)intel') -and ($hay -match '(?i)connectivity') -and ($hay -match '(?i)network')
-    })
-    if ($intelFound.Count -gt 0) { Add-DiagItem -List $results -Status 'error' -Title $c.intel -Text $c.intelBad }
-    else { Add-DiagItem -List $results -Status 'ok' -Title $c.intel -Text $c.intelOk }
-
-    $cpFound = @($allServices | Where-Object {
-        $hay = ('{0} {1}' -f $_.Name, $_.DisplayName)
-        ($hay -match '(?i)TracSrvWrapper') -or ($hay -match '(?i)EPWD')
-    })
-    if ($cpFound.Count -gt 0) { Add-DiagItem -List $results -Status 'error' -Title $c.checkpoint -Text $c.checkpointBad }
-    else { Add-DiagItem -List $results -Status 'ok' -Title $c.checkpoint -Text $c.checkpointOk }
-
-    $sbFound = @($allServices | Where-Object {
-        $hay = ('{0} {1}' -f $_.Name, $_.DisplayName)
-        $hay -match '(?i)smartbyte'
-    })
-    if ($sbFound.Count -gt 0) { Add-DiagItem -List $results -Status 'error' -Title $c.smartbyte -Text $c.smartbyteBad }
-    else { Add-DiagItem -List $results -Status 'ok' -Title $c.smartbyte -Text $c.smartbyteOk }
-
-    # Cyrillic path
-    if ($script:Root -match '[\u0400-\u04FF]') { Add-DiagItem -List $results -Status 'warn' -Title $c.cyrillic -Text $c.cyrillicWarn }
-    else { Add-DiagItem -List $results -Status 'ok' -Title $c.cyrillic -Text $c.cyrillicOk }
-
-    # OneDrive folder
-    $inOneDrive = $false
-    if ($env:OneDrive) {
-        try {
-            $od = $env:OneDrive.TrimEnd('\') + '\'
-            if ($script:Root.StartsWith($od, [System.StringComparison]::OrdinalIgnoreCase)) { $inOneDrive = $true }
-        } catch { }
-    }
-    if ($inOneDrive) { Add-DiagItem -List $results -Status 'warn' -Title $c.onedrive -Text $c.onedriveWarn }
-    else { Add-DiagItem -List $results -Status 'ok' -Title $c.onedrive -Text $c.onedriveOk }
-
-    # WinDivert64.sys presence
-    $sysOk = $false
-    try { $sysOk = (@(Get-ChildItem -LiteralPath $script:Paths.BinDir -Filter '*.sys' -ErrorAction SilentlyContinue).Count -gt 0) } catch { $sysOk = $false }
-    if ($sysOk) { Add-DiagItem -List $results -Status 'ok' -Title $c.windivertSys -Text $c.windivertOk }
-    else { Add-DiagItem -List $results -Status 'error' -Title $c.windivertSys -Text $c.windivertBad }
-
-    # VPN services
-    $vpnFound = @($allServices | Where-Object {
-        $hay = ('{0} {1}' -f $_.Name, $_.DisplayName)
-        $hay -match '(?i)\bVPN\b' -or $hay -match '(?i)HappService'
-    })
-    if ($vpnFound.Count -gt 0) {
-        $names = (@($vpnFound | Select-Object -First 5 | ForEach-Object { $_.Name })) -join ', '
-        Add-DiagItem -List $results -Status 'warn' -Title $c.vpn -Text ($c.vpnWarn -f $names)
-    } else {
-        Add-DiagItem -List $results -Status 'ok' -Title $c.vpn -Text $c.vpnOk
-    }
-
-    # Windows secure DNS (DoH)
-    $dohFound = $false
-    try {
-        $base = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters'
-        if (Test-Path -LiteralPath $base) {
-            $keys = @(Get-ChildItem -LiteralPath $base -Recurse -ErrorAction SilentlyContinue)
-            foreach ($k in $keys) {
-                try {
-                    $props = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction Stop
-                    if ($null -ne $props.DohFlags -and [int]$props.DohFlags -gt 0) { $dohFound = $true; break }
-                } catch { }
-            }
-        }
-    } catch { }
-    if ($dohFound) { Add-DiagItem -List $results -Status 'ok' -Title $c.secureDns -Text $c.secureDnsOk }
-    else { Add-DiagItem -List $results -Status 'warn' -Title $c.secureDns -Text $c.secureDnsWarn }
-
-    # Hosts entries for YouTube
-    $ytFound = $false
-    try {
-        if (Test-Path -LiteralPath $script:Paths.HostsFile) {
-            foreach ($line in [System.IO.File]::ReadAllLines($script:Paths.HostsFile)) {
-                $trim = $line.Trim()
-                if (-not $trim) { continue }
-                if ($trim.StartsWith('#')) { continue }
-                if ($trim -match '(?i)youtube\.com' -or $trim -match '(?i)youtu\.be') { $ytFound = $true; break }
-            }
-        }
-    } catch { }
-    if ($ytFound) { Add-DiagItem -List $results -Status 'warn' -Title $c.hostsYoutube -Text $c.hostsYoutubeWarn }
-    else { Add-DiagItem -List $results -Status 'ok' -Title $c.hostsYoutube -Text $c.hostsOk }
-
-    # winws process
-    $winwsCount = 0
-    try { $winwsCount = @(Get-Process -Name 'winws' -ErrorAction SilentlyContinue).Count } catch { $winwsCount = 0 }
-    if ($winwsCount -gt 0) { Add-DiagItem -List $results -Status 'info' -Title $c.winws -Text ($c.winwsRunning -f $winwsCount) }
-    else { Add-DiagItem -List $results -Status 'info' -Title $c.winws -Text $c.winwsStopped }
-
-    # WinDivert conflict
-    $wdActive = $false
-    try {
-        $wdSvc = Get-Service -Name 'WinDivert' -ErrorAction SilentlyContinue
-        if ($wdSvc -and $wdSvc.Status -in @('Running', 'StopPending')) { $wdActive = $true }
-    } catch { }
-    if ($winwsCount -eq 0 -and $wdActive) { Add-DiagItem -List $results -Status 'error' -Title $c.windivertConflict -Text $c.windivertConflictBad }
-    else { Add-DiagItem -List $results -Status 'ok' -Title $c.windivertConflict -Text $c.windivertConflictOk }
-
-    # Conflicting DPI services
-    $conflicts = @()
-    foreach ($n in $script:ConflictServices) {
-        try {
-            $s = Get-Service -Name $n -ErrorAction Stop
-            if ($s) { $conflicts += $n }
-        } catch { }
-    }
-    if ($conflicts.Count -gt 0) { Add-DiagItem -List $results -Status 'error' -Title $c.conflictServices -Text ($c.conflictServicesBad -f ($conflicts -join ', ')) }
-    else { Add-DiagItem -List $results -Status 'ok' -Title $c.conflictServices -Text $c.conflictServicesOk }
-
-    # zapret service
-    $zapSvc = $null
-    try { $zapSvc = Get-Service -Name 'zapret' -ErrorAction SilentlyContinue } catch { }
-    if ($zapSvc) {
-        if ($zapSvc.Status -eq 'Running') { Add-DiagItem -List $results -Status 'ok' -Title $c.serviceZapret -Text $c.serviceZapretRunning }
-        else { Add-DiagItem -List $results -Status 'warn' -Title $c.serviceZapret -Text $c.serviceZapretStopped }
-    } else {
-        Add-DiagItem -List $results -Status 'warn' -Title $c.serviceZapret -Text $c.serviceZapretAbsent
-    }
-
-    $script:DiagResults = $results.ToArray()
-    Render-DiagResults
-    $okCount = @($script:DiagResults | Where-Object { $_.Status -eq 'ok' }).Count
-    $warnCount = @($script:DiagResults | Where-Object { $_.Status -eq 'warn' }).Count
-    $errCount = @($script:DiagResults | Where-Object { $_.Status -eq 'error' }).Count
-    $summary = $script:L.diag.summary -f $okCount, $warnCount, $errCount
-    $script:Ui.DiagSummary.Text = $summary
-    if ($errCount -gt 0) { $script:Ui.DiagSummary.ForeColor = $script:C.RedText }
-    elseif ($warnCount -gt 0) { $script:Ui.DiagSummary.ForeColor = $script:C.YellowText }
-    else { $script:Ui.DiagSummary.ForeColor = $script:C.GreenText }
-    Add-Log ('Diagnostics: ' + $summary) 'CMD'
-    foreach ($r in $script:DiagResults) {
-        if ($r.Status -ne 'ok') {
-            Add-Log ('[{0}] {1}: {2}' -f $r.Status.ToUpperInvariant(), $r.Title, $r.Text) 'WARN'
-        }
-    }
-}
-
-function Update-DiagResultsLayout {
-    $card = $script:Ui.DiagResultsCard
-    if (-not $card) { return }
-    $rows = $script:Ui.DiagRows
-    if (-not $rows) { return }
-    $w = [Math]::Max(200, $card.ClientSize.Width - 40)
-    for ($i = 0; $i -lt $rows.Count; $i++) {
-        $row = $rows[$i]
-        if ($row -and -not $row.IsDisposed) {
-            $row.Width = $w
-            $row.Location = New-Object System.Drawing.Point(0, ($i * 64))
-        }
-    }
-}
-
-function Render-DiagResults {
-    $panel = $script:Ui.DiagListPanel
-    if (-not $panel) { return }
-    if ($script:Ui.DiagRows) {
-        foreach ($row in $script:Ui.DiagRows) {
-            try { $panel.Controls.Remove($row); $row.Dispose() } catch { }
-        }
-    }
-    $script:Ui.DiagRows = @()
-    $rows = @()
-    $i = 0
-    foreach ($r in $script:DiagResults) {
-        $row = New-DiagRow -Parent $panel -X 0 -Y ($i * 64) -W 600 -H 56 -Status $r.Status -Title $r.Title -Text $r.Text
-        $rows += $row
-        $i++
-    }
-    $script:Ui.DiagRows = $rows
-    $panel.Height = [Math]::Max(10, $rows.Count * 64 - 8)
-    $card = $script:Ui.DiagResultsCard
-    $card.Height = 16 + $panel.Height + 16
-    $card.Visible = ($rows.Count -gt 0)
-    Update-DiagResultsLayout
-    try { $script:Pages['diagnostics'].Root.PerformLayout() } catch { }
-}
-
-function Build-DiagnosticsPage {
-    $p = New-Page -Key 'diagnostics'
-    $root = $p.Root
-    [void](New-PageHeader -Root $root -Title $script:L.diag.title -Subtitle $script:L.diag.subtitle)
-
-    $card = New-PageCard -Root $root -Height 98
-    $script:Ui.DiagSummary = New-Label -Parent $card -Text $script:L.diag.notRun -X 20 -Y 20 -W ($card.Width - 290) -H 56 -Size 9.5 -Style 'Bold' -Color $script:C.Muted -Anchor 'Top,Left,Right'
-    $btn = New-Button -Parent $card -Text $script:L.diag.runButton -X ($card.Width - 260) -Y 26 -W 240 -H 40 -Kind 'Primary' -Action 'diag-run' -Anchor 'Top,Right'
-
-    $resultsCard = New-PageCard -Root $root -Height 120
-    $resultsCard.Visible = $false
-    $script:Ui.DiagResultsCard = $resultsCard
-    $listPanel = New-Object System.Windows.Forms.Panel
-    $listPanel.BackColor = $script:C.Card
-    $listPanel.Location = New-Object System.Drawing.Point(20, 16)
-    $listPanel.Size = New-Object System.Drawing.Size(($resultsCard.Width - 40), 10)
-    $listPanel.Anchor = [System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right
-    $resultsCard.Controls.Add($listPanel)
-    $script:Ui.DiagListPanel = $listPanel
-    $resultsCard.Add_Resize({
-        param($s, $e)
-        $lp = $script:Ui.DiagListPanel
-        if ($lp) { $lp.Width = [Math]::Max(200, $s.ClientSize.Width - 40) }
-        Update-DiagResultsLayout
-    })
-
-    $fixCard = New-PageCard -Root $root -Height 150
-    [void](New-Label -Parent $fixCard -Text $script:L.diag.fixTitle -X 20 -Y 16 -W ($fixCard.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    [void](New-Label -Parent $fixCard -Text $script:L.diag.fixText -X 20 -Y 44 -W ($fixCard.Width - 40) -H 34 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right')
-    [void](New-Button -Parent $fixCard -Text $script:L.diag.btnEnableTimestamps -X 20 -Y 92 -W 240 -H 36 -Kind 'Secondary' -Action 'diag-timestamps')
-    [void](New-Button -Parent $fixCard -Text $script:L.diag.btnRemoveConflicts -X 272 -Y 92 -W 250 -H 36 -Kind 'Danger' -Action 'diag-remove-conflicts')
-    [void](New-Button -Parent $fixCard -Text $script:L.diag.btnClearDiscord -X 534 -Y 92 -W 220 -H 36 -Kind 'Secondary' -Action 'diag-clear-discord')
-    return $p
-}
-
-function Refresh-DiagnosticsPage {
-    Update-DiagResultsLayout
-}
-
-# ---------------------------------------------------------------------------
-# Fakes page
-# ---------------------------------------------------------------------------
-
-function Select-FakeName {
-    param([string]$Name)
-    $script:SelectedFake = $Name
-    foreach ($row in $script:Ui.FakeRows) {
-        $t = $row.Tag
-        if ($t -is [hashtable]) {
-            $t.Selected = ($t.Value -eq $Name)
-            $row.Invalidate()
-        }
-    }
-    if ($script:Ui.BtnReplaceDiscord) { $script:Ui.BtnReplaceDiscord.Enabled = (-not [string]::IsNullOrEmpty($Name)) }
-    if ($script:Ui.BtnReplaceGame) { $script:Ui.BtnReplaceGame.Enabled = (-not [string]::IsNullOrEmpty($Name)) }
-}
-
-function Update-FakesLayout {
-    $panel = $script:Ui.FakesListPanel
-    if (-not $panel) { return }
-    $rows = $script:Ui.FakeRows
-    if (-not $rows) { return }
-    $w = [Math]::Max(120, $panel.ClientSize.Width - 2)
-    for ($i = 0; $i -lt $rows.Count; $i++) {
-        $row = $rows[$i]
-        if ($row -and -not $row.IsDisposed) {
-            $row.Width = $w
-            $row.Location = New-Object System.Drawing.Point(1, ($i * 66))
-        }
-    }
-}
-
-function Build-FakesPage {
-    $p = New-Page -Key 'fakes'
-    $root = $p.Root
-    [void](New-PageHeader -Root $root -Title $script:L.fakes.title -Subtitle $script:L.fakes.subtitle)
-
-    $card = New-PageCard -Root $root -Height 128
-    [void](New-Label -Parent $card -Text $script:L.fakes.currentTitle -X 20 -Y 16 -W 400 -H 24 -Size 11 -Style 'Bold')
-    $btn = New-Button -Parent $card -Text $script:L.fakes.refresh -X ($card.Width - 152) -Y 12 -W 132 -H 28 -Kind 'Secondary' -Action 'fakes-refresh' -Anchor 'Top,Right'
-    $btn.Font = Get-UIFont -Size 8.5 -Style 'Bold'
-    [void](New-Label -Parent $card -Text $script:L.fakes.discordLabel -X 20 -Y 52 -W 300 -H 20 -Size 9 -Style 'Bold' -Color $script:C.Muted)
-    $script:Ui.FakeDiscordValue = New-Label -Parent $card -Text '' -X 20 -Y 74 -W 310 -H 30 -Size 11.5 -Style 'Bold' -Color $script:C.AccentLight -AutoEllipsis $true
-    [void](New-Label -Parent $card -Text $script:L.fakes.gameLabel -X 360 -Y 52 -W ($card.Width - 380) -H 20 -Size 9 -Style 'Bold' -Color $script:C.Muted -Anchor 'Top,Left,Right')
-    $script:Ui.FakeGameValue = New-Label -Parent $card -Text '' -X 360 -Y 74 -W ($card.Width - 380) -H 30 -Size 11.5 -Style 'Bold' -Color $script:C.AccentLight -Anchor 'Top,Left,Right' -AutoEllipsis $true
-
-    $card2 = New-PageCard -Root $root -Height 484
-    $script:Ui.FakesCard = $card2
-    [void](New-Label -Parent $card2 -Text $script:L.fakes.availableTitle -X 20 -Y 16 -W ($card2.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    [void](New-Label -Parent $card2 -Text $script:L.fakes.availableHint -X 20 -Y 42 -W ($card2.Width - 40) -H 24 -Size 8.5 -Color $script:C.Muted -Anchor 'Top,Left,Right')
-
-    $listPanel = New-Object System.Windows.Forms.Panel
-    $listPanel.BackColor = $script:C.Card
-    $listPanel.Location = New-Object System.Drawing.Point(20, 72)
-    $listPanel.Size = New-Object System.Drawing.Size(($card2.Width - 40), 342)
-    $listPanel.Anchor = [System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right
-    $listPanel.AutoScroll = $true
-    $card2.Controls.Add($listPanel)
-    $script:Ui.FakesListPanel = $listPanel
-
-    $script:Ui.BtnReplaceDiscord = New-Button -Parent $card2 -Text $script:L.fakes.replaceDiscord -X 20 -Y 426 -W 250 -H 38 -Kind 'Primary' -Action 'fakes-replace-discord'
-    $script:Ui.BtnReplaceGame = New-Button -Parent $card2 -Text $script:L.fakes.replaceGame -X 282 -Y 426 -W 250 -H 38 -Kind 'Primary' -Action 'fakes-replace-game'
-    $script:Ui.BtnReplaceDiscord.Enabled = $false
-    $script:Ui.BtnReplaceGame.Enabled = $false
-    $script:Ui.FakeRows = @()
-    $card2.Add_Resize({
-        param($s, $e)
-        Update-FakesLayout
-    })
-    return $p
-}
-
-function Refresh-FakesPage {
-    if (-not $script:Ui.FakesCard) { return }
-    $st = Get-FakesState
-    $script:Ui.FakeDiscordValue.Text = $st.Discord
-    $script:Ui.FakeGameValue.Text = $st.Game
-    $card = $script:Ui.FakesCard
-    $listPanel = $script:Ui.FakesListPanel
-    if ($script:Ui.FakeRows) {
-        foreach ($row in $script:Ui.FakeRows) {
-            try { $listPanel.Controls.Remove($row); $row.Dispose() } catch { }
-        }
-    }
-    if ($script:Ui.FakeEmptyLabel) {
-        try { $listPanel.Controls.Remove($script:Ui.FakeEmptyLabel); $script:Ui.FakeEmptyLabel.Dispose() } catch { }
-        $script:Ui.FakeEmptyLabel = $null
-    }
-    $rows = @()
-    $names = @($st.Files | ForEach-Object { $_.Name })
-    $preselect = ''
-    if ($script:SelectedFake -and ($names -contains $script:SelectedFake)) { $preselect = $script:SelectedFake }
-    elseif ($names.Count -gt 0) { $preselect = $names[0] }
-    $y = 0
-    $willScroll = ($names.Count * 66 -gt $listPanel.Height)
-    $rowW = $listPanel.Width - 2
-    if ($willScroll) { $rowW -= [System.Windows.Forms.SystemInformation]::VerticalScrollBarWidth }
-    $selRow = $null
-    foreach ($f in $st.Files) {
-        $row = New-SelectRow -Parent $listPanel -X 1 -Y $y -W $rowW -H 56 -Title $f.Name -Details ([System.IO.Path]::Combine('bin', ($f.Name + '.bin'))) -Value $f.Name -Selected ($f.Name -eq $preselect) -OnClick {
-            param($rowArgs)
-            Select-FakeName -Name $rowArgs.Value
-        }
-        if ($f.Name -eq $preselect) { $selRow = $row }
-        $rows += $row
-        $y += 66
-    }
-    $script:Ui.FakeRows = $rows
-    $script:SelectedFake = $preselect
-    $listPanel.AutoScrollPosition = New-Object System.Drawing.Point(0, 0)
-    if ($names.Count -eq 0) {
-        $lbl = New-Label -Parent $listPanel -Text $script:L.fakes.noFakes -X 12 -Y 12 -W ($listPanel.ClientSize.Width - 24) -H 24 -Size 9.5 -Color $script:C.YellowText
-        $script:Ui.FakeEmptyLabel = $lbl
-    }
-    $hasSel = (-not [string]::IsNullOrEmpty($preselect))
-    $script:Ui.BtnReplaceDiscord.Enabled = $hasSel
-    $script:Ui.BtnReplaceGame.Enabled = $hasSel
-    Update-FakesLayout
-    try { $script:Pages['fakes'].Root.PerformLayout() } catch { }
-    if ($selRow) {
-        try { $listPanel.ScrollControlIntoView($selRow) } catch { }
-    }
-}
-
-# ---------------------------------------------------------------------------
-# Tests page
-# ---------------------------------------------------------------------------
-
-function Build-TestsPage {
-    $p = New-Page -Key 'tests'
-    $root = $p.Root
-    [void](New-PageHeader -Root $root -Title $script:L.tests.title -Subtitle $script:L.tests.subtitle)
-
-    $card = New-PageCard -Root $root -Height 184
-    [void](New-Label -Parent $card -Text $script:L.tests.descTitle -X 20 -Y 16 -W ($card.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    [void](New-Label -Parent $card -Text $script:L.tests.descText -X 20 -Y 44 -W ($card.Width - 40) -H 48 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right')
-    [void](New-Button -Parent $card -Text $script:L.tests.runButton -X 20 -Y 106 -W 240 -H 40 -Kind 'Primary' -Action 'tests-run')
-
-    $card2 = New-PageCard -Root $root -Height 176
-    [void](New-Label -Parent $card2 -Text $script:L.tests.targetsTitle -X 20 -Y 16 -W ($card2.Width - 40) -H 24 -Size 11 -Style 'Bold' -Anchor 'Top,Left,Right')
-    [void](New-Label -Parent $card2 -Text $script:L.tests.targetsHint -X 20 -Y 44 -W ($card2.Width - 40) -H 40 -Size 8.75 -Color $script:C.Muted -Anchor 'Top,Left,Right')
-    [void](New-Button -Parent $card2 -Text $script:L.tests.openTargets -X 20 -Y 100 -W 240 -H 38 -Kind 'Secondary' -Action 'tests-targets')
-    [void](New-Button -Parent $card2 -Text $script:L.tests.openResults -X 272 -Y 100 -W 260 -H 38 -Kind 'Secondary' -Action 'tests-results')
-    return $p
-}
-
-function Refresh-TestsPage { }
-
-# ---------------------------------------------------------------------------
-# Log page
-# ---------------------------------------------------------------------------
-
-function Build-LogPage {
-    $p = New-Page -Key 'log'
-    $root = $p.Root
-    [void](New-PageHeader -Root $root -Title $script:L.log.title -Subtitle $script:L.log.subtitle)
-
-    $card = New-PageCard -Root $root -Height 440
-    $wrap = New-Object System.Windows.Forms.Panel
-    $wrap.BackColor = $script:C.Border
-    $wrap.Location = New-Object System.Drawing.Point(16, 16)
-    $wrap.Size = New-Object System.Drawing.Size(($card.Width - 32), 360)
-    $wrap.Anchor = [System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right
-    $wrap.Tag = 6
-    $wrap.Add_Resize({ param($s, $e) Set-RoundedRegion -Control $s -Radius 6 })
-    $rtb = New-Object System.Windows.Forms.RichTextBox
-    $rtb.BackColor = $script:C.Input
-    $rtb.ForeColor = $script:C.Text
-    $rtb.Font = Get-UIFont -Size 9 -Family 'Consolas'
-    $rtb.BorderStyle = [System.Windows.Forms.BorderStyle]::None
-    $rtb.Location = New-Object System.Drawing.Point(1, 1)
-    $rtb.Size = New-Object System.Drawing.Size(($wrap.Width - 2), ($wrap.Height - 2))
-    $rtb.Anchor = [System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right
-    $rtb.ReadOnly = $true
-    $rtb.DetectUrls = $false
-    $rtb.HideSelection = $false
-    $rtb.ScrollBars = [System.Windows.Forms.RichTextBoxScrollBars]::Vertical
-    $wrap.Controls.Add($rtb)
-    $card.Controls.Add($wrap)
-    Set-RoundedRegion -Control $wrap -Radius 6
-    $script:Ui.LogBox = $rtb
-    if ($script:LogBuffer.Length -gt 0) {
-        $rtb.Text = $script:LogBuffer.ToString()
-        $rtb.SelectionStart = $rtb.TextLength
-        $rtb.ScrollToCaret()
-    }
-    [void](New-Button -Parent $card -Text $script:L.log.clear -X 16 -Y 388 -W 170 -H 34 -Kind 'Secondary' -Action 'log-clear')
-    [void](New-Button -Parent $card -Text $script:L.log.copy -X 198 -Y 388 -W 170 -H 34 -Kind 'Secondary' -Action 'log-copy')
-    return $p
-}
-
-function Refresh-LogPage { }
-
-# ---------------------------------------------------------------------------
-# About page
-# ---------------------------------------------------------------------------
-
-function Build-AboutPage {
-    $p = New-Page -Key 'about'
-    $root = $p.Root
-    [void](New-PageHeader -Root $root -Title $script:L.about.title -Subtitle $script:L.about.subtitle)
-
-    $card = New-PageCard -Root $root -Height 336
-    $aboutText = ''
-    try { $aboutText = ($script:L.about.text -f $script:Version, $script:Root) } catch { $aboutText = $script:L.about.text }
-    [void](New-Label -Parent $card -Text $aboutText -X 20 -Y 20 -W ($card.Width - 40) -H 232 -Size 9.5 -Color $script:C.Text -Anchor 'Top,Left,Right')
-    $btns = @()
-    $btns += New-Button -Parent $card -Text $script:L.about.openFolder -X 20 -Y 262 -W 300 -H 36 -Kind 'Primary' -Action 'about-folder'
-    $btns += New-Button -Parent $card -Text $script:L.about.openReadme -X 332 -Y 262 -W 300 -H 36 -Kind 'Secondary' -Action 'about-readme'
-    $btns += New-Button -Parent $card -Text $script:L.about.openGithub -X 20 -Y 306 -W 300 -H 36 -Kind 'Secondary' -Action 'about-github'
-    $btns += New-Button -Parent $card -Text $script:L.about.console -X 332 -Y 306 -W 300 -H 36 -Kind 'Secondary' -Action 'about-console'
-    $script:Ui.AboutButtons = $btns
-    $card.Height = 360
-    $card.Add_Resize({
-        param($s, $e)
-        $arr = $script:Ui.AboutButtons
-        if (-not $arr -or $arr.Count -lt 4) { return }
-        $w = [Math]::Max(150, [int](($s.ClientSize.Width - 40 - 12) / 2))
-        $arr[0].Location = New-Object System.Drawing.Point(20, 262)
-        $arr[0].Size = New-Object System.Drawing.Size($w, 36)
-        $arr[1].Location = New-Object System.Drawing.Point((20 + $w + 12), 262)
-        $arr[1].Size = New-Object System.Drawing.Size($w, 36)
-        $arr[2].Location = New-Object System.Drawing.Point(20, 306)
-        $arr[2].Size = New-Object System.Drawing.Size($w, 36)
-        $arr[3].Location = New-Object System.Drawing.Point((20 + $w + 12), 306)
-        $arr[3].Size = New-Object System.Drawing.Size($w, 36)
-    })
-    return $p
-}
-
-function Refresh-AboutPage { }
-
-# ---------------------------------------------------------------------------
-# Action helpers
-# ---------------------------------------------------------------------------
-
-function Test-EngineBusy {
-    if ($script:TaskProc -and -not $script:TaskProc.HasExited) {
-        Add-Log ($script:L.common.wait -f $script:TaskBusyName) 'WARN'
-        return $true
-    }
-    return $false
-}
 
 function Get-EncodedCommandArgs {
     param([string]$Code)
@@ -2438,147 +564,338 @@ function Get-PsScriptArguments {
     return $a
 }
 
-function Open-NotepadFile {
-    param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) {
-        Show-InfoBox ($script:L.common.openFailed -f $Path) $script:L.common.errorTitle 'Warning'
-        return
-    }
+function Invoke-ProcessCapture {
+    param(
+        [string]$FileName,
+        [string]$Arguments = '',
+        [int]$TimeoutMs = 300000,
+        [string]$WorkDir = $script:Root
+    )
+    $result = @{ Code = -1; Output = ''; ErrorText = ''; TimedOut = $false }
     try {
-        Start-Process -FilePath 'notepad.exe' -ArgumentList ('"{0}"' -f $Path) | Out-Null
-        Add-Log ($script:L.log.folderOpened -f $Path) 'MUTED'
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $FileName
+        $psi.Arguments = $Arguments
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.CreateNoWindow = $true
+        $psi.WorkingDirectory = $WorkDir
+        $proc = New-Object System.Diagnostics.Process
+        $proc.StartInfo = $psi
+        [void]$proc.Start()
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $exited = $proc.WaitForExit($TimeoutMs)
+        if (-not $exited) {
+            $result.TimedOut = $true
+            $result.Code = 124
+            try { $proc.Kill() } catch { }
+        } else {
+            $proc.WaitForExit()
+            $result.Code = [int]$proc.ExitCode
+        }
+        try { $result.Output = [string]$outTask.Result } catch { }
+        try { $result.ErrorText = [string]$errTask.Result } catch { }
+        try { $proc.Dispose() } catch { }
     } catch {
-        Add-Log ($script:L.common.openFailed -f $Path) 'ERR'
-        Show-InfoBox ($script:L.common.openFailed -f $Path) $script:L.common.errorTitle 'Warning'
+        $result.ErrorText = [string]$_.Exception.Message
+        $result.Code = -1
+    }
+    return $result
+}
+
+function Start-DetachedProcess {
+    param([string]$FileName, [string]$Arguments = '')
+    try {
+        if ($Arguments) {
+            Start-Process -FilePath $FileName -ArgumentList $Arguments | Out-Null
+        } else {
+            Start-Process -FilePath $FileName | Out-Null
+        }
+        return ''
+    } catch {
+        return [string]$_.Exception.Message
     }
 }
 
-function Open-ExplorerPath {
-    param([string]$Path, [switch]$SelectFile)
+function New-ActionResult {
+    param(
+        [bool]$Ok = $true,
+        [int]$Code = 0,
+        [string]$Title = '',
+        [string]$Message = '',
+        [string]$Level = 'ok',
+        [string]$Output = '',
+        [string]$ErrorText = '',
+        [bool]$Silent = $false,
+        $Data = $null
+    )
+    return [ordered]@{
+        ok = $Ok
+        code = $Code
+        title = $Title
+        message = $Message
+        level = $Level
+        output = $Output
+        errorText = $ErrorText
+        silent = $Silent
+        data = $Data
+    }
+}
+
+function Get-ParamValue {
+    param($Params, [string]$Name)
+    if ($null -eq $Params) { return '' }
+    $prop = $Params.PSObject.Properties[$Name]
+    if ($prop -and $null -ne $prop.Value) { return [string]$prop.Value }
+    return ''
+}
+
+# ---------------------------------------------------------------------------
+# Diagnostics
+# ---------------------------------------------------------------------------
+
+function Invoke-DiagnosticsCheck {
+    $c = $script:L.diag.checks
+    $results = New-Object 'System.Collections.Generic.List[object]'
+
+    function Add-Check {
+        param([string]$Status, [string]$Title, [string]$Text)
+        [void]$results.Add([ordered]@{ status = $Status; title = $Title; text = $Text })
+    }
+
+    $bfeOk = $false
     try {
-        if (-not (Test-Path -LiteralPath $Path)) {
-            if ($SelectFile) {
-                $parent = Split-Path -Parent $Path
-                if ($parent -and (Test-Path -LiteralPath $parent)) { $Path = $parent } else { return }
-            } else {
-                New-Item -ItemType Directory -Path $Path -Force | Out-Null
+        $bfe = Get-Service -Name 'BFE' -ErrorAction Stop
+        $bfeOk = ($bfe.Status -eq 'Running')
+    } catch { $bfeOk = $false }
+    if ($bfeOk) { Add-Check 'ok' $c.bfe $c.bfeOk } else { Add-Check 'error' $c.bfe $c.bfeBad }
+
+    $proxyOn = $false
+    $proxyServer = ''
+    try {
+        $inet = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction Stop
+        if ($inet.ProxyEnable -eq 1) {
+            $proxyOn = $true
+            if ($null -ne $inet.ProxyServer) { $proxyServer = [string]$inet.ProxyServer }
+        }
+    } catch { }
+    if ($proxyOn) { Add-Check 'warn' $c.proxy ($c.proxyWarn -f $proxyServer) } else { Add-Check 'ok' $c.proxy $c.proxyOk }
+
+    $tsOk = $false
+    try {
+        $tsOut = (& netsh interface tcp show global 2>$null | Out-String)
+        $tsLine = @(($tsOut -split "`r?`n") | Where-Object { $_ -match '(?i)timestamps' } | Select-Object -First 1)
+        if ($tsLine.Count -gt 0) {
+            $tsOk = ($tsLine[0] -match '(?i)enabled')
+        }
+    } catch { }
+    if ($tsOk) { Add-Check 'ok' $c.timestamps $c.timestampsOk } else { Add-Check 'warn' $c.timestamps $c.timestampsWarn }
+
+    $adg = @(Get-Process -Name 'AdguardSvc' -ErrorAction SilentlyContinue)
+    if ($adg.Count -gt 0) { Add-Check 'error' $c.adguard $c.adguardBad } else { Add-Check 'ok' $c.adguard $c.adguardOk }
+
+    $allServices = @()
+    try { $allServices = @(Get-Service -ErrorAction SilentlyContinue) } catch { }
+
+    $killerFound = @($allServices | Where-Object { $_.Name -match '(?i)killer' -or $_.DisplayName -match '(?i)killer' })
+    if ($killerFound.Count -gt 0) { Add-Check 'error' $c.killer $c.killerBad } else { Add-Check 'ok' $c.killer $c.killerOk }
+
+    $intelFound = @($allServices | Where-Object {
+        $hay = ('{0} {1}' -f $_.Name, $_.DisplayName)
+        ($hay -match '(?i)intel') -and ($hay -match '(?i)connectivity') -and ($hay -match '(?i)network')
+    })
+    if ($intelFound.Count -gt 0) { Add-Check 'error' $c.intel $c.intelBad } else { Add-Check 'ok' $c.intel $c.intelOk }
+
+    $cpFound = @($allServices | Where-Object {
+        $hay = ('{0} {1}' -f $_.Name, $_.DisplayName)
+        ($hay -match '(?i)TracSrvWrapper') -or ($hay -match '(?i)EPWD')
+    })
+    if ($cpFound.Count -gt 0) { Add-Check 'error' $c.checkpoint $c.checkpointBad } else { Add-Check 'ok' $c.checkpoint $c.checkpointOk }
+
+    $sbFound = @($allServices | Where-Object {
+        $hay = ('{0} {1}' -f $_.Name, $_.DisplayName)
+        $hay -match '(?i)smartbyte'
+    })
+    if ($sbFound.Count -gt 0) { Add-Check 'error' $c.smartbyte $c.smartbyteBad } else { Add-Check 'ok' $c.smartbyte $c.smartbyteOk }
+
+    if ($script:Root -match '[\u0400-\u04FF]') { Add-Check 'warn' $c.cyrillic $c.cyrillicWarn } else { Add-Check 'ok' $c.cyrillic $c.cyrillicOk }
+
+    $inOneDrive = $false
+    if ($env:OneDrive) {
+        try {
+            $od = $env:OneDrive.TrimEnd('\') + '\'
+            if ($script:Root.StartsWith($od, [System.StringComparison]::OrdinalIgnoreCase)) { $inOneDrive = $true }
+        } catch { }
+    }
+    if ($inOneDrive) { Add-Check 'warn' $c.onedrive $c.onedriveWarn } else { Add-Check 'ok' $c.onedrive $c.onedriveOk }
+
+    $sysOk = $false
+    try { $sysOk = (@(Get-ChildItem -LiteralPath $script:Paths.BinDir -Filter '*.sys' -ErrorAction SilentlyContinue).Count -gt 0) } catch { $sysOk = $false }
+    if ($sysOk) { Add-Check 'ok' $c.windivertSys $c.windivertOk } else { Add-Check 'error' $c.windivertSys $c.windivertBad }
+
+    $vpnFound = @($allServices | Where-Object {
+        $hay = ('{0} {1}' -f $_.Name, $_.DisplayName)
+        $hay -match '(?i)\bVPN\b' -or $hay -match '(?i)HappService'
+    })
+    if ($vpnFound.Count -gt 0) {
+        $names = (@($vpnFound | Select-Object -First 5 | ForEach-Object { $_.Name })) -join ', '
+        Add-Check 'warn' $c.vpn ($c.vpnWarn -f $names)
+    } else {
+        Add-Check 'ok' $c.vpn $c.vpnOk
+    }
+
+    $dohFound = $false
+    try {
+        $base = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters'
+        if (Test-Path -LiteralPath $base) {
+            $keys = @(Get-ChildItem -LiteralPath $base -Recurse -ErrorAction SilentlyContinue)
+            foreach ($k in $keys) {
+                try {
+                    $props = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction Stop
+                    if ($null -ne $props.DohFlags -and [int]$props.DohFlags -gt 0) { $dohFound = $true; break }
+                } catch { }
             }
         }
-        if ($SelectFile) {
-            Start-Process -FilePath 'explorer.exe' -ArgumentList ('/select,"{0}"' -f $Path) | Out-Null
-        } else {
-            Start-Process -FilePath 'explorer.exe' -ArgumentList ('"{0}"' -f $Path) | Out-Null
+    } catch { }
+    if ($dohFound) { Add-Check 'ok' $c.secureDns $c.secureDnsOk } else { Add-Check 'warn' $c.secureDns $c.secureDnsWarn }
+
+    $ytFound = $false
+    try {
+        if (Test-Path -LiteralPath $script:Paths.HostsFile) {
+            foreach ($line in [System.IO.File]::ReadAllLines($script:Paths.HostsFile)) {
+                $trim = $line.Trim()
+                if (-not $trim) { continue }
+                if ($trim.StartsWith('#')) { continue }
+                if ($trim -match '(?i)youtube\.com' -or $trim -match '(?i)youtu\.be') { $ytFound = $true; break }
+            }
         }
-        Add-Log ($script:L.log.folderOpened -f $Path) 'MUTED'
-    } catch {
-        Add-Log ($script:L.common.openFailed -f $Path) 'ERR'
-        Show-InfoBox ($script:L.common.openFailed -f $Path) $script:L.common.errorTitle 'Warning'
+    } catch { }
+    if ($ytFound) { Add-Check 'warn' $c.hostsYoutube $c.hostsYoutubeWarn } else { Add-Check 'ok' $c.hostsYoutube $c.hostsOk }
+
+    $winwsCount = 0
+    try { $winwsCount = @(Get-Process -Name 'winws' -ErrorAction SilentlyContinue).Count } catch { $winwsCount = 0 }
+    if ($winwsCount -gt 0) { Add-Check 'info' $c.winws ($c.winwsRunning -f $winwsCount) } else { Add-Check 'info' $c.winws $c.winwsStopped }
+
+    $wdActive = $false
+    try {
+        $wdSvc = Get-Service -Name 'WinDivert' -ErrorAction SilentlyContinue
+        if ($wdSvc -and $wdSvc.Status -in @('Running', 'StopPending')) { $wdActive = $true }
+    } catch { }
+    if ($winwsCount -eq 0 -and $wdActive) { Add-Check 'error' $c.windivertConflict $c.windivertConflictBad } else { Add-Check 'ok' $c.windivertConflict $c.windivertConflictOk }
+
+    $conflicts = @()
+    foreach ($n in $script:ConflictServices) {
+        try {
+            $s = Get-Service -Name $n -ErrorAction Stop
+            if ($s) { $conflicts += $n }
+        } catch { }
     }
-}
+    if ($conflicts.Count -gt 0) { Add-Check 'error' $c.conflictServices ($c.conflictServicesBad -f ($conflicts -join ', ')) } else { Add-Check 'ok' $c.conflictServices $c.conflictServicesOk }
 
-function Start-UpdateCheckTask {
-    $arguments = Get-PsScriptArguments -ScriptPath $script:Paths.AutoScript -Extra '-Action check'
-    [void](Start-BgTask -Name $script:L.autoupdate.checkButton -FileName 'powershell.exe' -Arguments $arguments -Context @{ Kind = 'update-check' })
-}
+    $zapSvc = $null
+    try { $zapSvc = Get-Service -Name 'zapret' -ErrorAction SilentlyContinue } catch { }
+    if ($zapSvc) {
+        if ($zapSvc.Status -eq 'Running') { Add-Check 'ok' $c.serviceZapret $c.serviceZapretRunning } else { Add-Check 'warn' $c.serviceZapret $c.serviceZapretStopped }
+    } else {
+        Add-Check 'warn' $c.serviceZapret $c.serviceZapretAbsent
+    }
 
+    return $results.ToArray()
+}
 # ---------------------------------------------------------------------------
 # Actions
 # ---------------------------------------------------------------------------
 
-function Invoke-Action {
-    param([string]$Action)
-    if ([string]::IsNullOrWhiteSpace($Action)) { return }
-    if ($Action.StartsWith('nav:')) {
-        Show-Page $Action.Substring(4)
-        return
+function Invoke-ApiAction {
+    param([string]$Action, $Params)
+    if ([string]::IsNullOrWhiteSpace($Action)) {
+        return (New-ActionResult -Ok $false -Code 400 -Level 'warn' -Title $script:L.common.warn -Message $script:L.web.badRequest)
+    }
+    if ($script:MutationActions -contains $Action) {
+        if ($script:ReadOnlyPreview) {
+            return (New-ActionResult -Ok $false -Code 403 -Level 'error' -Title $script:L.common.noAdminTitle -Message $script:L.common.noAdminText)
+        }
     }
     try {
-        switch -Regex ($Action) {
-            '^service-refresh$' {
-                Refresh-ServicePage
-                Refresh-Dashboard
-                Add-Log $script:L.log.refreshDone 'MUTED'
-                break
-            }
-            '^service-install$' {
-                if (-not (Test-MutateAllowed)) { break }
-                $name = $script:SelectedStrategy
-                if ([string]::IsNullOrWhiteSpace($name)) {
-                    Show-InfoBox $script:L.service.noSelection $script:L.common.infoTitle 'Information'
-                    break
+        switch ($Action) {
+            'service.install' {
+                $name = Get-ParamValue $Params 'strategy'
+                $available = @(Get-StrategyFiles)
+                if ([string]::IsNullOrWhiteSpace($name) -or ($available -notcontains $name)) {
+                    return (New-ActionResult -Ok $false -Code 400 -Level 'warn' -Title $script:L.common.warn -Message $script:L.service.noSelection)
                 }
-                $text = $script:L.service.installConfirmText -f $name
-                if (-not (Confirm-Dialog -Text $text -Title $script:L.service.installConfirmTitle -Icon 'Warning')) { break }
-                $arguments = Get-BatArguments -Command ('install_strategy "{0}"' -f $name)
-                [void](Start-BgTask -Name ($script:L.service.installRunning -f $name) -FileName 'cmd.exe' -Arguments $arguments -Context @{ Kind = 'install'; Strategy = $name })
-                break
+                $r = Invoke-ProcessCapture -FileName 'cmd.exe' -Arguments (Get-BatArguments -Command ('install_strategy "{0}"' -f $name)) -TimeoutMs 300000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.service.installSuccessTitle -Message ($script:L.service.installSuccess -f $name) -Output $r.Output -ErrorText $r.ErrorText)
+                }
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'error' -Title $script:L.service.installFailedTitle -Message ($script:L.service.installFailed -f $r.Code) -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^service-start$' {
-                if (-not (Test-MutateAllowed)) { break }
-                [void](Start-BgTask -Name $script:L.service.starting -FileName 'cmd.exe' -Arguments '/d /c "net start zapret"' -Context @{ Kind = 'service-start' })
-                break
+            'service.start' {
+                $r = Invoke-ProcessCapture -FileName 'cmd.exe' -Arguments '/d /c "net start zapret"' -TimeoutMs 60000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $script:L.service.startOk -Output $r.Output -ErrorText $r.ErrorText)
+                }
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.service.startFail -f $r.Code) -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^service-stop$' {
-                if (-not (Test-MutateAllowed)) { break }
-                [void](Start-BgTask -Name $script:L.service.stopping -FileName 'cmd.exe' -Arguments '/d /c "net stop zapret"' -Context @{ Kind = 'service-stop' })
-                break
+            'service.stop' {
+                $r = Invoke-ProcessCapture -FileName 'cmd.exe' -Arguments '/d /c "net stop zapret"' -TimeoutMs 60000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $script:L.service.stopOk -Output $r.Output -ErrorText $r.ErrorText)
+                }
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.service.stopFail -f $r.Code) -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^service-restart$' {
-                if (-not (Test-MutateAllowed)) { break }
-                [void](Start-BgTask -Name $script:L.service.restarting -FileName 'cmd.exe' -Arguments '/d /c "net stop zapret & ping -n 2 127.0.0.1 >nul & net start zapret"' -Context @{ Kind = 'service-restart' })
-                break
+            'service.restart' {
+                $r = Invoke-ProcessCapture -FileName 'cmd.exe' -Arguments '/d /c "net stop zapret & ping -n 2 127.0.0.1 >nul & net start zapret"' -TimeoutMs 90000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $script:L.service.restartOk -Output $r.Output -ErrorText $r.ErrorText)
+                }
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.service.restartFail -f $r.Code) -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^service-remove$' {
-                if (-not (Test-MutateAllowed)) { break }
-                if (-not (Confirm-Dialog -Text $script:L.service.removeConfirmText -Title $script:L.service.removeConfirmTitle -Icon 'Warning')) { break }
-                [void](Start-BgTask -Name $script:L.service.removing -FileName 'cmd.exe' -Arguments (Get-BatArguments -Command 'remove_services') -Context @{ Kind = 'service-remove' })
-                break
+            'service.remove' {
+                $r = Invoke-ProcessCapture -FileName 'cmd.exe' -Arguments (Get-BatArguments -Command 'remove_services') -TimeoutMs 120000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $script:L.service.removeDone -Output $r.Output -ErrorText $r.ErrorText)
+                }
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.service.removeFail -f $r.Code) -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^game-reset$' {
-                $script:Ui.GameTcpBox.Text = '1024-65535'
-                $script:Ui.GameUdpBox.Text = '1024-65535'
-                break
-            }
-            '^game-save$' {
-                if (-not (Test-MutateAllowed)) { break }
-                $tcpRaw = $script:Ui.GameTcpBox.Text.Trim()
-                $udpRaw = $script:Ui.GameUdpBox.Text.Trim()
+            'game.save' {
+                $mode = (Get-ParamValue $Params 'mode').ToLowerInvariant()
+                $tcpRaw = (Get-ParamValue $Params 'tcp').Trim()
+                $udpRaw = (Get-ParamValue $Params 'udp').Trim()
+                if (@('disabled', 'all', 'tcp', 'udp') -notcontains $mode) {
+                    return (New-ActionResult -Ok $false -Code 400 -Level 'warn' -Title $script:L.common.warn -Message $script:L.web.badRequest)
+                }
                 if (-not $tcpRaw -or -not $udpRaw) {
-                    Show-InfoBox $script:L.game.emptyRange $script:L.common.warn 'Warning'
-                    break
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'warn' -Title $script:L.common.warn -Message $script:L.game.emptyRange)
                 }
                 $tcp = Test-GameFilterRange $tcpRaw
                 if ($null -eq $tcp) {
-                    Show-InfoBox ($script:L.game.invalidTcp -f $tcpRaw) $script:L.common.warn 'Warning'
-                    break
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'warn' -Title $script:L.common.warn -Message ($script:L.game.invalidTcp -f $tcpRaw))
                 }
                 $udp = Test-GameFilterRange $udpRaw
                 if ($null -eq $udp) {
-                    Show-InfoBox ($script:L.game.invalidUdp -f $udpRaw) $script:L.common.warn 'Warning'
-                    break
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'warn' -Title $script:L.common.warn -Message ($script:L.game.invalidUdp -f $udpRaw))
                 }
-                Save-GameFilterFile -Mode $script:GameUiMode -Tcp $tcp -Udp $udp
-                $script:Ui.GameTcpBox.Text = $tcp
-                $script:Ui.GameUdpBox.Text = $udp
-                Add-Log $script:L.game.saved 'OK'
-                Refresh-GamePage
-                Refresh-Dashboard
-                Show-InfoBox $script:L.game.savedNeedsApply $script:L.common.successTitle 'Information'
-                break
+                Save-GameFilterFile -Mode $mode -Tcp $tcp -Udp $udp
+                $msg = $script:L.game.saved + [Environment]::NewLine + $script:L.game.savedNeedsApply
+                $data = [ordered]@{ game = [ordered]@{ mode = $mode; tcp = $tcp; udp = $udp } }
+                return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $msg -Data $data)
             }
-            '^ipset-switch:(.+)$' {
-                if (-not (Test-MutateAllowed)) { break }
-                $target = $Matches[1]
-                if (@('loaded', 'none', 'any') -notcontains $target) { break }
-                $st = Get-IpSetState
-                $current = $st.Mode
-                if ($target -eq $current) { break }
-                if ($target -eq 'loaded' -and -not $st.HasBackup) {
-                    Show-InfoBox $script:L.ipset.switchNoBackup $script:L.common.warn 'Warning'
-                    break
+            'ipset.switch' {
+                $target = (Get-ParamValue $Params 'target').ToLowerInvariant()
+                if (@('loaded', 'none', 'any') -notcontains $target) {
+                    return (New-ActionResult -Ok $false -Code 400 -Level 'warn' -Title $script:L.common.warn -Message $script:L.web.badRequest)
                 }
-                $text = $script:L.ipset.switchConfirmText -f $current, $target
-                if (-not (Confirm-Dialog -Text $text -Title $script:L.ipset.switchConfirmTitle -Icon 'Question')) { break }
+                $st = Get-IpSetState
+                $current = [string]$st.Mode
+                if ($target -eq $current) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'info' -Title '' -Message '' -Silent $true)
+                }
+                if ($target -eq 'loaded' -and -not $st.HasBackup) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'warn' -Title $script:L.common.warn -Message $script:L.ipset.switchNoBackup)
+                }
                 $listPath = Join-Path $script:Paths.ListsDir 'ipset-all.txt'
                 $backupPath = $listPath + '.backup'
                 $ascii = New-Object System.Text.ASCIIEncoding
@@ -2596,8 +913,7 @@ function Invoke-Action {
                     }
                 } elseif ($target -eq 'loaded') {
                     if (-not (Test-Path -LiteralPath $backupPath)) {
-                        Show-InfoBox $script:L.ipset.switchNoBackup $script:L.common.warn 'Warning'
-                        break
+                        return (New-ActionResult -Ok $false -Code 1 -Level 'warn' -Title $script:L.common.warn -Message $script:L.ipset.switchNoBackup)
                     }
                     if (Test-Path -LiteralPath $listPath) { Remove-Item -LiteralPath $listPath -Force }
                     Move-Item -LiteralPath $backupPath -Destination $listPath -Force
@@ -2609,134 +925,162 @@ function Invoke-Action {
                     }
                 }
                 $msg = $script:L.ipset.switched -f $current, $target
-                Add-Log $msg 'OK'
-                Refresh-IpSetPage
-                Refresh-Dashboard
-                Show-InfoBox $msg $script:L.common.successTitle 'Information'
-                break
+                return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $msg)
             }
-            '^ipset-update$' {
-                if (-not (Test-MutateAllowed)) { break }
-                [void](Start-BgTask -Name $script:L.ipset.updateRunning -FileName 'cmd.exe' -Arguments (Get-BatArguments -Command 'ipset_update_ext') -Context @{ Kind = 'ipset-update' })
-                break
+            'ipset.update' {
+                $r = Invoke-ProcessCapture -FileName 'cmd.exe' -Arguments (Get-BatArguments -Command 'ipset_update_ext') -TimeoutMs 180000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $script:L.ipset.updateSuccess -Output $r.Output -ErrorText $r.ErrorText)
+                }
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.ipset.updateFail -f $r.Code) -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^hosts-update$' {
-                if (-not (Test-MutateAllowed)) { break }
-                [void](Start-BgTask -Name $script:L.hosts.running -FileName 'cmd.exe' -Arguments (Get-BatArguments -Command 'hosts_update_ext') -Context @{ Kind = 'hosts-update' })
-                break
+            'hosts.update' {
+                $r = Invoke-ProcessCapture -FileName 'cmd.exe' -Arguments (Get-BatArguments -Command 'hosts_update_ext') -TimeoutMs 180000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $script:L.hosts.upToDate -Output $r.Output -ErrorText $r.ErrorText)
+                }
+                if ($r.Code -eq 2) {
+                    return (New-ActionResult -Ok $true -Code 2 -Level 'warn' -Title $script:L.hosts.needsUpdateTitle -Message $script:L.hosts.needsUpdate -Output $r.Output -ErrorText $r.ErrorText)
+                }
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.hosts.failed -f $r.Code) -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^update-enable$' {
-                if (-not (Test-MutateAllowed)) { break }
-                if (Test-EngineBusy) { break }
+            'update.enable' {
                 try {
                     [System.IO.File]::WriteAllText($script:Paths.CheckUpdates, 'ENABLED')
                 } catch {
-                    Add-Log ($script:L.log.exception -f $_.Exception.Message) 'ERR'
-                    Show-InfoBox ($script:L.log.exception -f $_.Exception.Message) $script:L.common.errorTitle 'Error'
-                    break
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.log.exception -f $_.Exception.Message))
                 }
-                $arguments = Get-PsScriptArguments -ScriptPath $script:Paths.AutoScript -Extra '-Action install-task -Quiet'
-                $ok = Start-BgTask -Name $script:L.autoupdate.enableButton -FileName 'powershell.exe' -Arguments $arguments -Context @{ Kind = 'update-enable' }
-                if (-not $ok) {
-                    try { Remove-Item -LiteralPath $script:Paths.CheckUpdates -Force -ErrorAction SilentlyContinue } catch { }
+                $r = Invoke-ProcessCapture -FileName 'powershell.exe' -Arguments (Get-PsScriptArguments -ScriptPath $script:Paths.AutoScript -Extra '-Action install-task -Quiet') -TimeoutMs 120000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $script:L.autoupdate.enableSuccess -Output $r.Output -ErrorText $r.ErrorText)
                 }
-                break
+                try { Remove-Item -LiteralPath $script:Paths.CheckUpdates -Force -ErrorAction SilentlyContinue } catch { }
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'error' -Title $script:L.autoupdate.enableButton -Message $script:L.autoupdate.enableFail -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^update-disable$' {
-                if (-not (Test-MutateAllowed)) { break }
-                if (Test-EngineBusy) { break }
+            'update.disable' {
                 try {
                     if (Test-Path -LiteralPath $script:Paths.CheckUpdates) {
                         Remove-Item -LiteralPath $script:Paths.CheckUpdates -Force -ErrorAction Stop
                     }
                 } catch {
-                    Add-Log ($script:L.log.exception -f $_.Exception.Message) 'ERR'
-                    Show-InfoBox ($script:L.log.exception -f $_.Exception.Message) $script:L.common.errorTitle 'Error'
-                    break
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.log.exception -f $_.Exception.Message))
                 }
-                $arguments = Get-PsScriptArguments -ScriptPath $script:Paths.AutoScript -Extra '-Action remove-task -Quiet'
-                [void](Start-BgTask -Name $script:L.autoupdate.disableButton -FileName 'powershell.exe' -Arguments $arguments -Context @{ Kind = 'update-disable' })
-                break
+                $r = Invoke-ProcessCapture -FileName 'powershell.exe' -Arguments (Get-PsScriptArguments -ScriptPath $script:Paths.AutoScript -Extra '-Action remove-task -Quiet') -TimeoutMs 120000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $script:L.autoupdate.disableSuccess -Output $r.Output -ErrorText $r.ErrorText)
+                }
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'warn' -Title $script:L.autoupdate.disableButton -Message ($script:L.autoupdate.disableFail -f $r.Code) -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^update-check$' {
-                Start-UpdateCheckTask
-                break
+            'update.check' {
+                $r = Invoke-ProcessCapture -FileName 'powershell.exe' -Arguments (Get-PsScriptArguments -ScriptPath $script:Paths.AutoScript -Extra '-Action check') -TimeoutMs 120000
+                $status = ''
+                $localVer = ''
+                $latestVer = ''
+                foreach ($line in ($r.Output -split "`r?`n")) {
+                    if ($line -match '^\s*Local version\s*:\s*(.+)$') { $localVer = $Matches[1].Trim() }
+                    elseif ($line -match '^\s*Latest version\s*:\s*(.+)$') { $latestVer = $Matches[1].Trim() }
+                    elseif ($line -match '^\s*Status\s*:\s*(.+)$') { $status = $Matches[1].Trim() }
+                }
+                $level = 'ok'
+                $msg = $script:L.autoupdate.checkDone -f $r.Code
+                $ok = ($r.Code -eq 0)
+                if ($status -match 'up to date') {
+                    $msg = $script:L.autoupdate.checkUpToDate -f $localVer
+                } elseif ($status -match 'update available') {
+                    $msg = $script:L.autoupdate.checkAvailable -f $localVer, $latestVer
+                } elseif ($status -match 'check failed') {
+                    $msg = $script:L.autoupdate.checkNoNetwork
+                    $level = 'warn'
+                    $ok = $false
+                } elseif ($r.Code -ne 0) {
+                    $msg = $script:L.autoupdate.checkFailed -f $r.Code
+                    $level = 'warn'
+                }
+                return (New-ActionResult -Ok $ok -Code $r.Code -Level $level -Title $script:L.autoupdate.checkDoneTitle -Message $msg -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^update-install$' {
-                if (-not (Test-MutateAllowed)) { break }
-                if (-not (Confirm-Dialog -Text $script:L.autoupdate.installConfirmText -Title $script:L.autoupdate.installConfirmTitle -Icon 'Warning')) { break }
+            'update.install' {
                 $arguments = '-NoExit ' + (Get-PsScriptArguments -ScriptPath $script:Paths.AutoScript -Extra '-Action install')
+                $err = Start-DetachedProcess -FileName 'powershell.exe' -Arguments $arguments
+                if ($err) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.log.exception -f $err))
+                }
+                return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $script:L.autoupdate.installStarted)
+            }
+            'update.openLog' {
+                if (-not (Test-Path -LiteralPath $script:Paths.UpdateLog)) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'info' -Title $script:L.common.infoTitle -Message ($script:L.autoupdate.logMissing -f $script:Paths.UpdateLog))
+                }
+                $err = Start-DetachedProcess -FileName 'notepad.exe' -Arguments ('"{0}"' -f $script:Paths.UpdateLog)
+                if ($err) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.common.openFailed -f $script:Paths.UpdateLog) -ErrorText $err)
+                }
+                return (New-ActionResult -Ok $true -Code 0 -Level 'info' -Message ($script:L.log.folderOpened -f $script:Paths.UpdateLog) -Silent $true)
+            }
+            'update.openFolder' {
                 try {
-                    Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments | Out-Null
-                    Add-Log $script:L.autoupdate.installStarted 'CMD'
-                } catch {
-                    Add-Log ($script:L.log.exception -f $_.Exception.Message) 'ERR'
-                    Show-InfoBox ($script:L.log.exception -f $_.Exception.Message) $script:L.common.errorTitle 'Error'
+                    if (-not (Test-Path -LiteralPath $script:Paths.DataDir)) { New-Item -ItemType Directory -Path $script:Paths.DataDir -Force | Out-Null }
+                } catch { }
+                $err = Start-DetachedProcess -FileName 'explorer.exe' -Arguments ('"{0}"' -f $script:Paths.DataDir)
+                if ($err) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.common.openFailed -f $script:Paths.DataDir) -ErrorText $err)
                 }
-                break
+                return (New-ActionResult -Ok $true -Code 0 -Level 'info' -Message ($script:L.log.folderOpened -f $script:Paths.DataDir) -Silent $true)
             }
-            '^update-log$' {
-                if (Test-Path -LiteralPath $script:Paths.UpdateLog) {
-                    Open-NotepadFile -Path $script:Paths.UpdateLog
-                } else {
-                    Show-InfoBox ($script:L.autoupdate.logMissing -f $script:Paths.UpdateLog) $script:L.common.infoTitle 'Information'
+            'ai.apply' {
+                $key = Get-ParamValue $Params 'key'
+                if (-not $key -or ($script:AiKeys -notcontains $key)) {
+                    return (New-ActionResult -Ok $false -Code 400 -Level 'warn' -Title $script:L.common.infoTitle -Message $script:L.ai.selectVariant)
                 }
-                break
-            }
-            '^update-folder$' {
-                Open-ExplorerPath -Path $script:Paths.DataDir
-                break
-            }
-            '^ai-diag$' {
-                $arguments = Get-PsScriptArguments -ScriptPath $script:Paths.AiScript -Extra '-Action diagnostics'
-                [void](Start-BgTask -Name $script:L.ai.diagRunning -FileName 'powershell.exe' -Arguments $arguments -Context @{ Kind = 'ai-diag' })
-                break
-            }
-            '^ai-apply$' {
-                if (-not (Test-MutateAllowed)) { break }
-                $key = $script:SelectedAiVariant
-                if ([string]::IsNullOrWhiteSpace($key)) {
-                    Show-InfoBox $script:L.ai.selectVariant $script:L.common.infoTitle 'Information'
-                    break
+                $r = Invoke-ProcessCapture -FileName 'powershell.exe' -Arguments (Get-PsScriptArguments -ScriptPath $script:Paths.AiScript -Extra ('-Action apply -Key ' + $key)) -TimeoutMs 300000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.ai.appliedSuccessTitle -Message $script:L.ai.appliedSuccess -Output $r.Output -ErrorText $r.ErrorText)
                 }
-                $label = Get-AiVariantLabel $key
-                $text = $script:L.ai.applyConfirmText -f $label
-                if (-not (Confirm-Dialog -Text $text -Title $script:L.ai.applyConfirmTitle -Icon 'Question')) { break }
-                $arguments = Get-PsScriptArguments -ScriptPath $script:Paths.AiScript -Extra ('-Action apply -Key ' + $key)
-                [void](Start-BgTask -Name $script:L.ai.applying -FileName 'powershell.exe' -Arguments $arguments -Context @{ Kind = 'ai-apply'; Key = $key })
-                break
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'error' -Title $script:L.ai.applyFailedTitle -Message ($script:L.ai.applyFailed -f $r.Code) -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^ai-disable$' {
-                if (-not (Test-MutateAllowed)) { break }
-                if (-not (Confirm-Dialog -Text $script:L.ai.disableConfirmText -Title $script:L.ai.disableConfirmTitle -Icon 'Question')) { break }
-                $arguments = Get-PsScriptArguments -ScriptPath $script:Paths.AiScript -Extra '-Action disable'
-                [void](Start-BgTask -Name $script:L.ai.disabling -FileName 'powershell.exe' -Arguments $arguments -Context @{ Kind = 'ai-disable' })
-                break
-            }
-            '^diag-run$' {
-                $script:Ui.DiagSummary.Text = $script:L.diag.running
-                $script:Ui.DiagSummary.ForeColor = $script:C.AccentLight
-                try {
-                    $script:Ui.Form.UseWaitCursor = $true
-                    Invoke-DiagnosticsRun
-                } finally {
-                    $script:Ui.Form.UseWaitCursor = $false
+            'ai.disable' {
+                $r = Invoke-ProcessCapture -FileName 'powershell.exe' -Arguments (Get-PsScriptArguments -ScriptPath $script:Paths.AiScript -Extra '-Action disable') -TimeoutMs 300000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $script:L.ai.disabledSuccess -Output $r.Output -ErrorText $r.ErrorText)
                 }
-                break
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'error' -Title $script:L.ai.disableFailedTitle -Message ($script:L.ai.disableFailed -f $r.Code) -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^diag-quick$' {
-                Show-Page 'diagnostics'
-                Invoke-Action 'diag-run'
-                break
+            'ai.diag' {
+                $r = Invoke-ProcessCapture -FileName 'powershell.exe' -Arguments (Get-PsScriptArguments -ScriptPath $script:Paths.AiScript -Extra '-Action diagnostics') -TimeoutMs 120000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.ai.diagDoneTitle -Message $script:L.ai.diagDoneText -Output $r.Output -ErrorText $r.ErrorText)
+                }
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'error' -Title $script:L.ai.diagDoneTitle -Message ($script:L.log.exception -f ('exit code ' + $r.Code)) -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^diag-timestamps$' {
-                if (-not (Test-MutateAllowed)) { break }
-                [void](Start-BgTask -Name $script:L.diag.btnEnableTimestamps -FileName 'cmd.exe' -Arguments '/d /c "netsh interface tcp set global timestamps=enabled"' -Context @{ Kind = 'diag-timestamps' })
-                break
+            'diag.run' {
+                $list = @(Invoke-DiagnosticsCheck)
+                $okCount = 0
+                $warnCount = 0
+                $errCount = 0
+                $infoCount = 0
+                foreach ($item in $list) {
+                    switch ([string]$item.status) {
+                        'ok'    { $okCount++ }
+                        'warn'  { $warnCount++ }
+                        'error' { $errCount++ }
+                        default { $infoCount++ }
+                    }
+                }
+                $summary = $script:L.diag.summary -f $okCount, $warnCount, $errCount
+                $data = [ordered]@{
+                    results = $list
+                    summary = $summary
+                    counts = [ordered]@{ ok = $okCount; warn = $warnCount; error = $errCount; info = $infoCount }
+                }
+                return (New-ActionResult -Ok $true -Code 0 -Level 'info' -Message $summary -Silent $true -Data $data)
             }
-            '^diag-remove-conflicts$' {
-                if (-not (Test-MutateAllowed)) { break }
-                if (-not (Confirm-Dialog -Text $script:L.diag.confirmRemoveText -Title $script:L.diag.confirmRemoveTitle -Icon 'Warning')) { break }
+            'diag.timestamps' {
+                $r = Invoke-ProcessCapture -FileName 'cmd.exe' -Arguments '/d /c "netsh interface tcp set global timestamps=enabled"' -TimeoutMs 30000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $script:L.diag.timestampsUpdated -Output $r.Output -ErrorText $r.ErrorText)
+                }
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'error' -Title $script:L.common.errorTitle -Message $script:L.diag.timestampsFailed -Output $r.Output -ErrorText $r.ErrorText)
+            }
+            'diag.removeConflicts' {
                 $code = @'
 $ErrorActionPreference = 'SilentlyContinue'
 $names = @('GoodbyeDPI', 'discordfix_zapret', 'winws1', 'winws2', 'WinDivert', 'WinDivert14')
@@ -2749,13 +1093,13 @@ foreach ($n in $names) {
 }
 exit 0
 '@
-                $arguments = Get-EncodedCommandArgs -Code $code
-                [void](Start-BgTask -Name $script:L.diag.btnRemoveConflicts -FileName 'powershell.exe' -Arguments $arguments -Context @{ Kind = 'diag-conflicts' })
-                break
+                $r = Invoke-ProcessCapture -FileName 'powershell.exe' -Arguments (Get-EncodedCommandArgs -Code $code) -TimeoutMs 60000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $script:L.diag.conflictsRemoved -Output $r.Output -ErrorText $r.ErrorText)
+                }
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.diag.conflictsFailed -f $r.Code) -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^diag-clear-discord$' {
-                if (-not (Test-MutateAllowed)) { break }
-                if (-not (Confirm-Dialog -Text $script:L.diag.confirmDiscordText -Title $script:L.diag.confirmDiscordTitle -Icon 'Warning')) { break }
+            'diag.clearDiscord' {
                 $code = @'
 $ErrorActionPreference = 'SilentlyContinue'
 $targets = @(
@@ -2784,632 +1128,518 @@ foreach ($t in $targets) {
 if (-not $found) { exit 3 }
 exit 0
 '@
-                $arguments = Get-EncodedCommandArgs -Code $code
-                [void](Start-BgTask -Name $script:L.diag.btnClearDiscord -FileName 'powershell.exe' -Arguments $arguments -Context @{ Kind = 'diag-discord' })
-                break
+                $r = Invoke-ProcessCapture -FileName 'powershell.exe' -Arguments (Get-EncodedCommandArgs -Code $code) -TimeoutMs 60000
+                if ($r.Code -eq 0) {
+                    return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $script:L.diag.discordCleared -Output $r.Output -ErrorText $r.ErrorText)
+                }
+                if ($r.Code -eq 3) {
+                    return (New-ActionResult -Ok $true -Code 3 -Level 'info' -Title $script:L.common.infoTitle -Message $script:L.diag.discordNotFound -Output $r.Output -ErrorText $r.ErrorText)
+                }
+                return (New-ActionResult -Ok $false -Code $r.Code -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.diag.discordFailed -f $r.Code) -Output $r.Output -ErrorText $r.ErrorText)
             }
-            '^fakes-refresh$' {
-                Refresh-FakesPage
-                Add-Log $script:L.log.refreshDone 'MUTED'
-                break
+            'fakes.replace' {
+                $target = Get-ParamValue $Params 'target'
+                $source = Get-ParamValue $Params 'source'
+                if (@('ACTIVE_DISCORD_UDP.bin', 'ACTIVE_GAME_UDP.bin') -notcontains $target) {
+                    return (New-ActionResult -Ok $false -Code 400 -Level 'warn' -Title $script:L.common.warn -Message $script:L.web.badRequest)
+                }
+                $fakeState = Get-FakesState
+                $names = @($fakeState.Files | ForEach-Object { [string]$_.Name })
+                if (-not $source -or ($names -notcontains $source)) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'warn' -Title $script:L.common.infoTitle -Message $script:L.fakes.selectFake)
+                }
+                $srcPath = Join-Path $script:Paths.BinDir ($source + '.bin')
+                $dstPath = Join-Path $script:Paths.BinDir $target
+                if (-not (Test-Path -LiteralPath $srcPath)) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.fakes.replaceFail -f $script:L.fakes.selectFake))
+                }
+                try {
+                    Copy-Item -LiteralPath $srcPath -Destination $dstPath -Force -ErrorAction Stop
+                } catch {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.fakes.replaceFail -f $_.Exception.Message))
+                }
+                $msg = $script:L.fakes.replaceSuccess -f $target, $source
+                return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title $script:L.common.successTitle -Message $msg)
             }
-            '^fakes-replace-discord$' {
-                Invoke-FakeReplace -Target 'ACTIVE_DISCORD_UDP.bin'
-                break
-            }
-            '^fakes-replace-game$' {
-                Invoke-FakeReplace -Target 'ACTIVE_GAME_UDP.bin'
-                break
-            }
-            '^tests-run$' {
+            'tests.run' {
                 if (-not (Test-Path -LiteralPath $script:Paths.TestScript)) {
-                    Show-InfoBox ($script:L.common.openFailed -f $script:Paths.TestScript) $script:L.common.errorTitle 'Warning'
-                    break
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.common.openFailed -f $script:Paths.TestScript))
                 }
-                $arguments = Get-PsScriptArguments -ScriptPath $script:Paths.TestScript
+                $err = Start-DetachedProcess -FileName 'powershell.exe' -Arguments (Get-PsScriptArguments -ScriptPath $script:Paths.TestScript)
+                if ($err) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.log.exception -f $err))
+                }
+                return (New-ActionResult -Ok $true -Code 0 -Level 'ok' -Title '' -Message $script:L.tests.started)
+            }
+            'tests.openTargets' {
+                if (-not (Test-Path -LiteralPath $script:Paths.Targets)) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.common.openFailed -f $script:Paths.Targets))
+                }
+                $err = Start-DetachedProcess -FileName 'notepad.exe' -Arguments ('"{0}"' -f $script:Paths.Targets)
+                if ($err) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.common.openFailed -f $script:Paths.Targets) -ErrorText $err)
+                }
+                return (New-ActionResult -Ok $true -Code 0 -Level 'info' -Message ($script:L.log.folderOpened -f $script:Paths.Targets) -Silent $true)
+            }
+            'tests.openResults' {
                 try {
-                    Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments | Out-Null
-                    Add-Log $script:L.tests.started 'OK'
-                    Add-Log ($script:L.log.startedExternal -f $script:L.tests.title) 'CMD'
-                } catch {
-                    Add-Log ($script:L.log.exception -f $_.Exception.Message) 'ERR'
-                    Show-InfoBox ($script:L.log.exception -f $_.Exception.Message) $script:L.common.errorTitle 'Error'
+                    if (-not (Test-Path -LiteralPath $script:Paths.TestResults)) { New-Item -ItemType Directory -Path $script:Paths.TestResults -Force | Out-Null }
+                } catch { }
+                $err = Start-DetachedProcess -FileName 'explorer.exe' -Arguments ('"{0}"' -f $script:Paths.TestResults)
+                if ($err) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.common.openFailed -f $script:Paths.TestResults) -ErrorText $err)
                 }
-                break
+                return (New-ActionResult -Ok $true -Code 0 -Level 'info' -Message ($script:L.log.folderOpened -f $script:Paths.TestResults) -Silent $true)
             }
-            '^tests-targets$' {
-                Open-NotepadFile -Path $script:Paths.Targets
-                break
-            }
-            '^tests-results$' {
-                Open-ExplorerPath -Path $script:Paths.TestResults
-                break
-            }
-            '^log-clear$' {
-                if ($script:Ui.LogBox) {
-                    $script:Ui.LogBox.Clear()
-                    [void]$script:LogBuffer.Clear()
+            'about.openFolder' {
+                $err = Start-DetachedProcess -FileName 'explorer.exe' -Arguments ('"{0}"' -f $script:Root)
+                if ($err) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.common.openFailed -f $script:Root) -ErrorText $err)
                 }
-                Add-Log $script:L.log.cleared 'MUTED'
-                break
+                return (New-ActionResult -Ok $true -Code 0 -Level 'info' -Message ($script:L.log.folderOpened -f $script:Root) -Silent $true)
             }
-            '^log-copy$' {
-                $text = ''
-                if ($script:Ui.LogBox) { $text = $script:Ui.LogBox.Text }
-                if ([string]::IsNullOrEmpty($text)) {
-                    Show-InfoBox $script:L.log.empty $script:L.common.infoTitle 'Information'
-                    break
+            'about.openReadme' {
+                if (-not (Test-Path -LiteralPath $script:Paths.Readme)) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.common.openFailed -f $script:Paths.Readme))
                 }
-                try {
-                    [System.Windows.Forms.Clipboard]::SetText($text)
-                    Show-InfoBox $script:L.log.copied $script:L.common.infoTitle 'Information'
-                } catch {
-                    Add-Log ($script:L.log.exception -f $_.Exception.Message) 'ERR'
+                $err = Start-DetachedProcess -FileName 'notepad.exe' -Arguments ('"{0}"' -f $script:Paths.Readme)
+                if ($err) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.common.openFailed -f $script:Paths.Readme) -ErrorText $err)
                 }
-                break
+                return (New-ActionResult -Ok $true -Code 0 -Level 'info' -Message ($script:L.log.folderOpened -f $script:Paths.Readme) -Silent $true)
             }
-            '^about-folder$' {
-                Open-ExplorerPath -Path $script:Root
-                break
-            }
-            '^about-readme$' {
-                Open-NotepadFile -Path $script:Paths.Readme
-                break
-            }
-            '^about-github$' {
-                try {
-                    Start-Process -FilePath 'https://github.com/MRLAIME/Tropa' | Out-Null
-                } catch {
-                    Add-Log ($script:L.common.openFailed -f 'https://github.com/MRLAIME/Tropa') 'ERR'
+            'about.openGithub' {
+                $url = 'https://github.com/MRLAIME/Tropa'
+                $err = Start-DetachedProcess -FileName $url
+                if ($err) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.common.openFailed -f $url) -ErrorText $err)
                 }
-                break
+                return (New-ActionResult -Ok $true -Code 0 -Level 'info' -Message ($script:L.log.startedExternal -f $url) -Silent $true)
             }
-            '^about-console$' {
-                try {
-                    Start-Process -FilePath 'cmd.exe' -ArgumentList ('/c ""{0}" admin"' -f $script:Paths.ServiceBat) | Out-Null
-                    Add-Log ($script:L.log.startedExternal -f $script:L.app.consoleButton) 'CMD'
-                } catch {
-                    Add-Log ($script:L.log.exception -f $_.Exception.Message) 'ERR'
-                    Show-InfoBox ($script:L.log.exception -f $_.Exception.Message) $script:L.common.errorTitle 'Error'
+            'about.console' {
+                $err = Start-DetachedProcess -FileName 'cmd.exe' -Arguments ('/c ""{0}" admin"' -f $script:Paths.ServiceBat)
+                if ($err) {
+                    return (New-ActionResult -Ok $false -Code 1 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.log.exception -f $err))
                 }
-                break
+                return (New-ActionResult -Ok $true -Code 0 -Level 'info' -Message ($script:L.log.startedExternal -f $script:L.app.consoleButton) -Silent $true)
+            }
+            'app.shutdown' {
+                $script:StopRequested = $true
+                return (New-ActionResult -Ok $true -Code 0 -Level 'info' -Message $script:L.web.serverStopped -Silent $true)
             }
             default {
-                Add-Log ('Unknown action: ' + $Action) 'WARN'
+                return (New-ActionResult -Ok $false -Code 404 -Level 'warn' -Title $script:L.common.warn -Message ($script:L.web.unknownAction -f $Action))
             }
         }
     } catch {
-        Add-Log ($script:L.log.exception -f $_.Exception.Message) 'ERR'
-        Show-InfoBox ($script:L.log.exception -f $_.Exception.Message) $script:L.common.errorTitle 'Error'
+        Write-GuiLog ('Action failed [' + $Action + ']: ' + $_.Exception.Message)
+        return (New-ActionResult -Ok $false -Code 500 -Level 'error' -Title $script:L.common.errorTitle -Message ($script:L.web.serverError -f $_.Exception.Message))
     }
 }
+# ---------------------------------------------------------------------------
+# HTTP helpers
+# ---------------------------------------------------------------------------
 
-function Invoke-FakeReplace {
-    param([string]$Target)
-    if (-not (Test-MutateAllowed)) { return }
-    $sel = $script:SelectedFake
-    if ([string]::IsNullOrWhiteSpace($sel)) {
-        Show-InfoBox $script:L.fakes.selectFake $script:L.common.infoTitle 'Information'
-        return
-    }
-    $source = Join-Path $script:Paths.BinDir ($sel + '.bin')
-    $dest = Join-Path $script:Paths.BinDir $Target
-    if (-not (Test-Path -LiteralPath $source)) {
-        Show-InfoBox ($script:L.fakes.replaceFail -f $script:L.fakes.selectFake) $script:L.common.errorTitle 'Error'
-        return
-    }
-    $text = $script:L.fakes.replaceConfirmText -f ($sel + '.bin'), $Target
-    if (-not (Confirm-Dialog -Text $text -Title $script:L.fakes.replaceConfirmTitle -Icon 'Warning')) { return }
+function New-SessionToken {
+    $bytes = New-Object 'byte[]' 32
+    $rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
     try {
-        Copy-Item -LiteralPath $source -Destination $dest -Force -ErrorAction Stop
-        $msg = $script:L.fakes.replaceSuccess -f $Target, $sel
-        Add-Log $msg 'OK'
-        Refresh-FakesPage
-        Refresh-Dashboard
-        Show-InfoBox $msg $script:L.common.successTitle 'Information'
-    } catch {
-        $msg = $script:L.fakes.replaceFail -f $_.Exception.Message
-        Add-Log $msg 'ERR'
-        Show-InfoBox $msg $script:L.common.errorTitle 'Error'
+        $rng.GetBytes($bytes)
+    } finally {
+        $rng.Dispose()
     }
+    return ([BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
 }
 
-# ---------------------------------------------------------------------------
-# Action completion
-# ---------------------------------------------------------------------------
-
-function Refresh-AfterAction {
-    try { Refresh-Dashboard } catch { }
-    try { Refresh-ServicePage } catch { }
-    try { Refresh-IpSetPage } catch { }
-    try { Refresh-AutoUpdatePage } catch { }
-    try { Refresh-AiPage } catch { }
-    $page = $script:CurrentPage
-    if ($page -eq 'game') {
-        try { Refresh-GamePage } catch { }
-    } elseif ($page -eq 'fakes') {
-        try { Refresh-FakesPage } catch { }
-    } elseif ($page -eq 'diagnostics') {
-        try { Update-DiagResultsLayout } catch { }
+function Read-HttpRequest {
+    param($Stream)
+    $buffer = New-Object System.IO.MemoryStream
+    $chunk = New-Object 'byte[]' 4096
+    $headerEnd = -1
+    $all = $null
+    while ($true) {
+        $n = 0
+        try { $n = $Stream.Read($chunk, 0, $chunk.Length) } catch { return $null }
+        if ($n -le 0) { break }
+        $buffer.Write($chunk, 0, $n)
+        $all = $buffer.ToArray()
+        for ($i = 0; $i -le ($all.Length - 4); $i++) {
+            if ($all[$i] -eq 13 -and $all[$i + 1] -eq 10 -and $all[$i + 2] -eq 13 -and $all[$i + 3] -eq 10) {
+                $headerEnd = $i
+                break
+            }
+        }
+        if ($headerEnd -ge 0) { break }
+        if ($all.Length -gt 65536) { return $null }
     }
+    if ($headerEnd -lt 0) { return $null }
+
+    $headerText = [System.Text.Encoding]::ASCII.GetString($all, 0, $headerEnd)
+    $lines = $headerText -split "`r`n"
+    if ($lines.Count -lt 1) { return $null }
+    $reqParts = $lines[0] -split ' '
+    if ($reqParts.Count -lt 2) { return $null }
+    $method = $reqParts[0].ToUpperInvariant()
+    $target = $reqParts[1]
+    $path = $target
+    $query = ''
+    $qIdx = $target.IndexOf('?')
+    if ($qIdx -ge 0) {
+        $path = $target.Substring(0, $qIdx)
+        $query = $target.Substring($qIdx + 1)
+    }
+    if (-not $path) { $path = '/' }
+
+    $headers = @{}
+    for ($i = 1; $i -lt $lines.Count; $i++) {
+        $ln = $lines[$i]
+        $idx = $ln.IndexOf(':')
+        if ($idx -gt 0) {
+            $k = $ln.Substring(0, $idx).Trim().ToLowerInvariant()
+            $v = $ln.Substring($idx + 1).Trim()
+            $headers[$k] = $v
+        }
+    }
+
+    $contentLength = 0
+    if ($headers.ContainsKey('content-length')) {
+        [void][int]::TryParse([string]$headers['content-length'], [ref]$contentLength)
+    }
+    if ($contentLength -lt 0) { $contentLength = 0 }
+    if ($contentLength -gt 131072) {
+        return @{ Method = $method; Path = $path; Query = $query; Headers = $headers; Body = ''; TooLarge = $true }
+    }
+
+    $bodyOffset = $headerEnd + 4
+    $bodyStream = New-Object System.IO.MemoryStream
+    $prefixLen = $all.Length - $bodyOffset
+    if ($prefixLen -gt 0) { $bodyStream.Write($all, $bodyOffset, $prefixLen) }
+    while ($bodyStream.Length -lt $contentLength) {
+        $need = [int]($contentLength - $bodyStream.Length)
+        $tmp = New-Object 'byte[]' ([Math]::Min(8192, $need))
+        $n = 0
+        try { $n = $Stream.Read($tmp, 0, $tmp.Length) } catch { break }
+        if ($n -le 0) { break }
+        $bodyStream.Write($tmp, 0, $n)
+    }
+    $bodyText = ''
+    if ($contentLength -gt 0) {
+        $bodyBytes = $bodyStream.ToArray()
+        $take = [Math]::Min($bodyBytes.Length, $contentLength)
+        if ($take -gt 0) { $bodyText = [System.Text.Encoding]::UTF8.GetString($bodyBytes, 0, $take) }
+    }
+    $bodyStream.Dispose()
+
+    return @{ Method = $method; Path = $path; Query = $query; Headers = $headers; Body = $bodyText; TooLarge = $false }
 }
 
-function Complete-TaskAction {
-    param([int]$Code, [string]$Output = '', [string]$ErrorText = '', $Context = $null)
-    $kind = ''
-    $strategy = ''
-    if ($Context -is [hashtable]) {
-        if ($Context.ContainsKey('Kind')) { $kind = [string]$Context.Kind }
-        if ($Context.ContainsKey('Strategy')) { $strategy = [string]$Context.Strategy }
-    }
-    switch ($kind) {
-        'install' {
-            if ($Code -eq 0) {
-                $msg = $script:L.service.installSuccess -f $strategy
-                Add-Log $msg 'OK'
-                Show-InfoBox $msg $script:L.service.installSuccessTitle 'Information'
-            } else {
-                Show-InfoBox ($script:L.service.installFailed -f $Code) $script:L.service.installFailedTitle 'Error'
-            }
-        }
-        'service-start' {
-            if ($Code -eq 0) { Show-InfoBox $script:L.service.startOk $script:L.common.successTitle 'Information' }
-            else { Show-InfoBox ($script:L.service.startFail -f $Code) $script:L.common.errorTitle 'Error' }
-        }
-        'service-stop' {
-            if ($Code -eq 0) { Show-InfoBox $script:L.service.stopOk $script:L.common.successTitle 'Information' }
-            else { Show-InfoBox ($script:L.service.stopFail -f $Code) $script:L.common.errorTitle 'Error' }
-        }
-        'service-restart' {
-            if ($Code -eq 0) { Show-InfoBox $script:L.service.restartOk $script:L.common.successTitle 'Information' }
-            else { Show-InfoBox ($script:L.service.restartFail -f $Code) $script:L.common.errorTitle 'Error' }
-        }
-        'service-remove' {
-            if ($Code -eq 0) {
-                Add-Log $script:L.service.removeDone 'OK'
-                Show-InfoBox $script:L.service.removeDone $script:L.common.successTitle 'Information'
-            } else {
-                Show-InfoBox ($script:L.service.removeFail -f $Code) $script:L.common.errorTitle 'Error'
-            }
-        }
-        'update-enable' {
-            if ($Code -eq 0) {
-                Add-Log $script:L.autoupdate.enableSuccess 'OK'
-                Show-InfoBox $script:L.autoupdate.enableSuccess $script:L.common.successTitle 'Information'
-            } else {
-                try { Remove-Item -LiteralPath $script:Paths.CheckUpdates -Force -ErrorAction SilentlyContinue } catch { }
-                Show-InfoBox $script:L.autoupdate.enableFail $script:L.autoupdate.enableButton 'Error'
-            }
-        }
-        'update-disable' {
-            if ($Code -eq 0) {
-                Add-Log $script:L.autoupdate.disableSuccess 'OK'
-                Show-InfoBox $script:L.autoupdate.disableSuccess $script:L.common.successTitle 'Information'
-            } else {
-                Show-InfoBox ($script:L.autoupdate.disableFail -f $Code) $script:L.autoupdate.disableButton 'Warning'
-            }
-        }
-        'update-check' {
-            $status = ''
-            $localVer = ''
-            $latestVer = ''
-            foreach ($line in ($Output -split "`r?`n")) {
-                if ($line -match '^\s*Local version\s*:\s*(.+)$') { $localVer = $Matches[1].Trim() }
-                elseif ($line -match '^\s*Latest version\s*:\s*(.+)$') { $latestVer = $Matches[1].Trim() }
-                elseif ($line -match '^\s*Status\s*:\s*(.+)$') { $status = $Matches[1].Trim() }
-            }
-            $icon = 'Information'
-            $level = 'OK'
-            $msg = $script:L.autoupdate.checkDone -f $Code
-            if ($status -match 'up to date') {
-                $msg = $script:L.autoupdate.checkUpToDate -f $localVer
-            } elseif ($status -match 'update available') {
-                $msg = $script:L.autoupdate.checkAvailable -f $localVer, $latestVer
-            } elseif ($status -match 'check failed') {
-                $msg = $script:L.autoupdate.checkNoNetwork
-                $icon = 'Warning'
-                $level = 'WARN'
-            } elseif ($Code -ne 0) {
-                $msg = $script:L.autoupdate.checkFailed -f $Code
-                $icon = 'Error'
-                $level = 'WARN'
-            }
-            Add-Log $msg $level
-            Show-InfoBox $msg $script:L.autoupdate.checkDoneTitle $icon
-        }
-        'ai-apply' {
-            if ($Code -eq 0) {
-                Add-Log $script:L.ai.appliedSuccess 'OK'
-                Show-InfoBox $script:L.ai.appliedSuccess $script:L.ai.appliedSuccessTitle 'Information'
-            } else {
-                Show-InfoBox ($script:L.ai.applyFailed -f $Code) $script:L.ai.applyFailedTitle 'Error'
-            }
-        }
-        'ai-disable' {
-            if ($Code -eq 0) {
-                Add-Log $script:L.ai.disabledSuccess 'OK'
-                Show-InfoBox $script:L.ai.disabledSuccess $script:L.common.successTitle 'Information'
-            } else {
-                Show-InfoBox ($script:L.ai.disableFailed -f $Code) $script:L.ai.disableFailedTitle 'Error'
-            }
-        }
-        'ai-diag' {
-            Show-InfoBox $script:L.ai.diagDoneText $script:L.ai.diagDoneTitle 'Information'
-        }
-        'ipset-update' {
-            if ($Code -eq 0) {
-                Add-Log $script:L.ipset.updateSuccess 'OK'
-                Show-InfoBox $script:L.ipset.updateSuccess $script:L.common.successTitle 'Information'
-            } else {
-                Show-InfoBox ($script:L.ipset.updateFail -f $Code) $script:L.common.errorTitle 'Error'
-            }
-        }
-        'hosts-update' {
-            if ($Code -eq 0) {
-                Add-Log $script:L.hosts.upToDate 'OK'
-                Show-InfoBox $script:L.hosts.upToDate $script:L.common.successTitle 'Information'
-            } elseif ($Code -eq 2) {
-                Add-Log $script:L.hosts.needsUpdate 'WARN'
-                Show-InfoBox $script:L.hosts.needsUpdate $script:L.hosts.needsUpdateTitle 'Warning'
-            } else {
-                Show-InfoBox ($script:L.hosts.failed -f $Code) $script:L.common.errorTitle 'Error'
-            }
-        }
-        'diag-timestamps' {
-            if ($Code -eq 0) {
-                Add-Log $script:L.diag.timestampsUpdated 'OK'
-                Show-InfoBox $script:L.diag.timestampsUpdated $script:L.common.successTitle 'Information'
-            } else {
-                Show-InfoBox $script:L.diag.timestampsFailed $script:L.common.errorTitle 'Error'
-            }
-        }
-        'diag-conflicts' {
-            if ($Code -eq 0) {
-                Add-Log $script:L.diag.conflictsRemoved 'OK'
-                Show-InfoBox $script:L.diag.conflictsRemoved $script:L.common.successTitle 'Information'
-            } else {
-                Show-InfoBox ($script:L.diag.conflictsFailed -f $Code) $script:L.common.errorTitle 'Error'
-            }
-        }
-        'diag-discord' {
-            if ($Code -eq 0) {
-                Add-Log $script:L.diag.discordCleared 'OK'
-                Show-InfoBox $script:L.diag.discordCleared $script:L.common.successTitle 'Information'
-            } elseif ($Code -eq 3) {
-                Show-InfoBox $script:L.diag.discordNotFound $script:L.common.infoTitle 'Information'
-            } else {
-                Show-InfoBox ($script:L.diag.discordFailed -f $Code) $script:L.common.errorTitle 'Error'
-            }
-        }
-        default { }
-    }
-    Refresh-AfterAction
-}
-
-# ---------------------------------------------------------------------------
-# Navigation helpers
-# ---------------------------------------------------------------------------
-
-function Update-NavVisual {
-    param([string]$Key)
-    $item = $script:NavButtons[$Key]
-    if (-not $item) { return }
-    $t = $item.Panel.Tag
-    if ($t -isnot [hashtable]) { return }
-    $active = [bool]$t.Active
-    $hover = [bool]$t.Hover -and -not $active
-    $bg = $script:C.Sidebar
-    $fg = $script:C.Muted
-    $iconFg = $script:C.Muted
-    $style = 'Regular'
-    if ($active) {
-        $bg = $script:C.NavActive
-        $fg = $script:C.Text
-        $iconFg = $script:C.AccentLight
-        $style = 'Bold'
-    } elseif ($hover) {
-        $bg = $script:C.NavHover
-        $fg = $script:C.Text
-        $iconFg = $script:C.AccentLight
-    }
-    $item.Panel.BackColor = $bg
-    $item.Icon.BackColor = $bg
-    $item.Text.BackColor = $bg
-    $item.Icon.ForeColor = $iconFg
-    $item.Text.ForeColor = $fg
-    $item.Text.Font = Get-UIFont -Size 9.5 -Style $style
-    $item.Bar.Visible = $active
-}
-
-function New-NavButton {
+function Send-HttpResponse {
     param(
-        $Parent,
-        [string]$Key,
-        [string]$Text,
-        [int]$IconCode,
-        [int]$X = 0, [int]$Y = 0,
-        [int]$W = 208, [int]$H = 36
+        $Stream,
+        [int]$Status,
+        [string]$ContentType,
+        [byte[]]$Body,
+        [hashtable]$ExtraHeaders = @{}
     )
-    $p = New-Object System.Windows.Forms.Panel
-    $p.BackColor = $script:C.Sidebar
-    $p.Location = New-Object System.Drawing.Point($X, $Y)
-    $p.Size = New-Object System.Drawing.Size($W, $H)
-    $p.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $p.Tag = @{ Key = $Key; Active = $false; Hover = $false }
-
-    $bar = New-Object System.Windows.Forms.Panel
-    $bar.BackColor = $script:C.Accent
-    $bar.Location = New-Object System.Drawing.Point(0, 8)
-    $bar.Size = New-Object System.Drawing.Size(3, ($H - 16))
-    $bar.Visible = $false
-
-    $ico = New-Object System.Windows.Forms.Label
-    $ico.AutoSize = $false
-    $ico.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $ico.Font = Get-UIFont -Size 11 -Style 'Regular' -Family 'Segoe MDL2 Assets'
-    $ico.ForeColor = $script:C.Muted
-    $ico.BackColor = $script:C.Sidebar
-    $ico.Location = New-Object System.Drawing.Point(10, 0)
-    $ico.Size = New-Object System.Drawing.Size(26, $H)
-    $ico.Text = [string][char]$IconCode
-    $ico.Cursor = [System.Windows.Forms.Cursors]::Hand
-
-    $txt = New-Object System.Windows.Forms.Label
-    $txt.AutoSize = $false
-    $txt.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
-    $txt.Font = Get-UIFont -Size 9.5 -Style 'Regular'
-    $txt.ForeColor = $script:C.Muted
-    $txt.BackColor = $script:C.Sidebar
-    $txt.Location = New-Object System.Drawing.Point(40, 0)
-    $txt.Size = New-Object System.Drawing.Size(($W - 46), $H)
-    $txt.Text = $Text
-    $txt.AutoEllipsis = $true
-    $txt.UseMnemonic = $false
-    $txt.Cursor = [System.Windows.Forms.Cursors]::Hand
-
-    $p.Controls.Add($bar)
-    $p.Controls.Add($ico)
-    $p.Controls.Add($txt)
-    Set-RoundedRegion -Control $p -Radius 8
-    $p.Add_Resize({ param($s, $e) Set-RoundedRegion -Control $s -Radius 8 })
-
-    $p.Add_Click({ param($s, $e) Show-Page ([string]$s.Tag.Key) })
-    $ico.Add_Click({ param($s, $e) $nav = $s.Parent; Show-Page ([string]$nav.Tag.Key) })
-    $txt.Add_Click({ param($s, $e) $nav = $s.Parent; Show-Page ([string]$nav.Tag.Key) })
-
-    $p.Add_MouseEnter({ param($s, $e) $s.Tag.Hover = $true; Update-NavVisual ([string]$s.Tag.Key) })
-    $p.Add_MouseLeave({ param($s, $e) $s.Tag.Hover = $false; Update-NavVisual ([string]$s.Tag.Key) })
-    $ico.Add_MouseEnter({ param($s, $e) $nav = $s.Parent; $nav.Tag.Hover = $true; Update-NavVisual ([string]$nav.Tag.Key) })
-    $ico.Add_MouseLeave({ param($s, $e) $nav = $s.Parent; $nav.Tag.Hover = $false; Update-NavVisual ([string]$nav.Tag.Key) })
-    $txt.Add_MouseEnter({ param($s, $e) $nav = $s.Parent; $nav.Tag.Hover = $true; Update-NavVisual ([string]$nav.Tag.Key) })
-    $txt.Add_MouseLeave({ param($s, $e) $nav = $s.Parent; $nav.Tag.Hover = $false; Update-NavVisual ([string]$nav.Tag.Key) })
-
-    if ($Parent) { $Parent.Controls.Add($p) }
-    $script:NavButtons[$Key] = @{ Panel = $p; Icon = $ico; Text = $txt; Bar = $bar }
-    return $p
-}
-
-function Refresh-PageByKey {
-    param([string]$Key)
-    switch ($Key) {
-        'dashboard'   { Refresh-Dashboard }
-        'service'     { Refresh-ServicePage }
-        'game'        { Refresh-GamePage }
-        'ipset'       { Refresh-IpSetPage }
-        'autoupdate'  { Refresh-AutoUpdatePage }
-        'ai'          { Refresh-AiPage }
-        'diagnostics' { Refresh-DiagnosticsPage }
-        'fakes'       { Refresh-FakesPage }
-        'tests'       { Refresh-TestsPage }
-        'log'         { Refresh-LogPage }
-        'about'       { Refresh-AboutPage }
+    if ($null -eq $Body) { $Body = New-Object 'byte[]' 0 }
+    $reason = 'OK'
+    switch ($Status) {
+        200 { $reason = 'OK' }
+        204 { $reason = 'No Content' }
+        400 { $reason = 'Bad Request' }
+        403 { $reason = 'Forbidden' }
+        404 { $reason = 'Not Found' }
+        405 { $reason = 'Method Not Allowed' }
+        413 { $reason = 'Payload Too Large' }
+        500 { $reason = 'Internal Server Error' }
+        default { $reason = 'Status' }
     }
-}
-
-function Show-Page {
-    param([string]$Key)
-    if (-not $script:Pages.ContainsKey($Key)) { return }
-    foreach ($k in @($script:Pages.Keys)) {
-        $page = $script:Pages[$k].Page
-        $page.Visible = ($k -eq $Key)
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append(('HTTP/1.1 {0} {1}{2}' -f $Status, $reason, "`r`n"))
+    [void]$sb.Append(('Content-Type: {0}{1}' -f $ContentType, "`r`n"))
+    [void]$sb.Append(('Content-Length: {0}{1}' -f $Body.Length, "`r`n"))
+    [void]$sb.Append("Connection: close`r`n")
+    [void]$sb.Append("Cache-Control: no-store`r`n")
+    [void]$sb.Append("X-Content-Type-Options: nosniff`r`n")
+    [void]$sb.Append("Referrer-Policy: no-referrer`r`n")
+    [void]$sb.Append("X-Frame-Options: DENY`r`n")
+    foreach ($k in $ExtraHeaders.Keys) {
+        [void]$sb.Append(('{0}: {1}{2}' -f $k, $ExtraHeaders[$k], "`r`n"))
     }
-    $script:CurrentPage = $Key
-    foreach ($k in @($script:NavButtons.Keys)) {
-        $item = $script:NavButtons[$k]
-        $item.Panel.Tag.Active = ($k -eq $Key)
-        Update-NavVisual $k
-    }
-    $pageInfo = $script:Pages[$Key]
+    [void]$sb.Append("`r`n")
     try {
-        Update-PageRootWidth $pageInfo.Page
-        $pageInfo.Root.PerformLayout()
+        $headBytes = [System.Text.Encoding]::ASCII.GetBytes($sb.ToString())
+        $Stream.Write($headBytes, 0, $headBytes.Length)
+        if ($Body.Length -gt 0) { $Stream.Write($Body, 0, $Body.Length) }
+        $Stream.Flush()
     } catch { }
-    try {
-        Refresh-PageByKey $Key
-    } catch {
-        Add-Log ($script:L.log.exception -f $_.Exception.Message) 'ERR'
-    }
-    if ($Key -eq 'log' -and $script:Ui.LogBox) {
-        try {
-            $script:Ui.LogBox.SelectionStart = $script:Ui.LogBox.TextLength
-            $script:Ui.LogBox.ScrollToCaret()
-        } catch { }
+}
+
+function Send-JsonResponse {
+    param($Stream, $Object, [int]$Status = 200)
+    $json = ConvertTo-Json -InputObject $Object -Depth 10 -Compress
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+    Send-HttpResponse -Stream $Stream -Status $Status -ContentType 'application/json; charset=utf-8' -Body $bytes
+}
+
+function Get-StaticFileInfo {
+    param([string]$Path)
+    switch ($Path) {
+        '/'             { return @{ File = 'index.html'; Type = 'text/html; charset=utf-8'; Template = $true } }
+        '/index.html'   { return @{ File = 'index.html'; Type = 'text/html; charset=utf-8'; Template = $true } }
+        '/app.css'      { return @{ File = 'app.css'; Type = 'text/css; charset=utf-8'; Template = $false } }
+        '/app.js'       { return @{ File = 'app.js'; Type = 'application/javascript; charset=utf-8'; Template = $false } }
+        '/pages.js'     { return @{ File = 'pages.js'; Type = 'application/javascript; charset=utf-8'; Template = $false } }
+        '/pages-tools.js' { return @{ File = 'pages-tools.js'; Type = 'application/javascript; charset=utf-8'; Template = $false } }
+        '/favicon.svg'  { return @{ File = 'favicon.svg'; Type = 'image/svg+xml'; Template = $false } }
+        default         { return $null }
     }
 }
 
-# ---------------------------------------------------------------------------
-# Main window
-# ---------------------------------------------------------------------------
-
-function Build-MainWindow {
-    $form = New-Object System.Windows.Forms.Form
-    $form.Text = ($script:L.app.title + ' ' + ($script:L.app.version -f $script:Version))
-    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
-    $form.Size = New-Object System.Drawing.Size(1220, 800)
-    $form.MinimumSize = New-Object System.Drawing.Size(1024, 720)
-    $form.BackColor = $script:C.Bg
-    $form.ForeColor = $script:C.Text
-    $form.Font = Get-UIFont -Size 9.5
-    $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
-    try { $form.DoubleBuffered = $true } catch { }
+function Send-StaticFile {
+    param($Stream, [string]$Path)
+    $info = Get-StaticFileInfo $Path
+    if ($null -eq $info) {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes('Not found')
+        Send-HttpResponse -Stream $Stream -Status 404 -ContentType 'text/plain; charset=utf-8' -Body $bytes
+        return
+    }
+    $fullPath = Join-Path $script:GuiDir $info.File
+    if (-not (Test-Path -LiteralPath $fullPath)) {
+        Write-GuiLog ('Missing GUI asset: ' + $fullPath)
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes('GUI asset not found: ' + $info.File)
+        Send-HttpResponse -Stream $Stream -Status 404 -ContentType 'text/plain; charset=utf-8' -Body $bytes
+        return
+    }
     try {
-        $exe = Join-Path $script:Paths.BinDir 'winws.exe'
-        if (Test-Path -LiteralPath $exe) {
-            $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)
-            if ($icon) { $form.Icon = $icon }
-        }
-    } catch { }
-    $script:Ui.Form = $form
-
-    $main = New-Object System.Windows.Forms.Panel
-    $main.Dock = [System.Windows.Forms.DockStyle]::Fill
-    $main.BackColor = $script:C.Bg
-    $form.Controls.Add($main)
-
-    $sidebar = New-Object System.Windows.Forms.Panel
-    $sidebar.Dock = [System.Windows.Forms.DockStyle]::Left
-    $sidebar.Width = 232
-    $sidebar.BackColor = $script:C.Sidebar
-    $form.Controls.Add($sidebar)
-
-    # Brand
-    $logo = New-Object System.Windows.Forms.Label
-    $logo.Text = 'T'
-    $logo.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $logo.Font = Get-UIFont -Size 15 -Style 'Bold'
-    $logo.BackColor = $script:C.Accent
-    $logo.ForeColor = $script:C.White
-    $logo.Location = New-Object System.Drawing.Point(20, 18)
-    $logo.Size = New-Object System.Drawing.Size(36, 36)
-    $logo.UseMnemonic = $false
-    $logo.Add_Resize({ param($s, $e) Set-RoundedRegion -Control $s -Radius 10 })
-    Set-RoundedRegion -Control $logo -Radius 10
-    $sidebar.Controls.Add($logo)
-
-    [void](New-Label -Parent $sidebar -Text $script:L.app.title -X 66 -Y 14 -W 154 -H 26 -Size 13 -Style 'Bold')
-    [void](New-Label -Parent $sidebar -Text $script:L.app.tagline -X 66 -Y 38 -W 154 -H 28 -Size 7.75 -Color $script:C.Muted -AutoEllipsis $true)
-    [void](New-Label -Parent $sidebar -Text ($script:L.app.version -f $script:Version) -X 66 -Y 62 -W 154 -H 16 -Size 7.75 -Color $script:C.Dim)
-
-    # Footer (docked before nav items)
-    $footer = New-Object System.Windows.Forms.Panel
-    $footer.Dock = [System.Windows.Forms.DockStyle]::Bottom
-    $footer.Height = 84
-    $footer.BackColor = $script:C.Sidebar
-    $sep = New-Object System.Windows.Forms.Panel
-    $sep.BackColor = $script:C.Border
-    $sep.Location = New-Object System.Drawing.Point(16, 0)
-    $sep.Size = New-Object System.Drawing.Size(200, 1)
-    $footer.Controls.Add($sep)
-    $script:Ui.StatusTask = New-Label -Parent $footer -Text $script:L.app.ready -X 20 -Y 14 -W 196 -H 24 -Size 8.5 -Color $script:C.Muted -AutoEllipsis $true
-    $adminText = $script:L.app.admin
-    if ($script:ReadOnlyPreview) { $adminText = $script:L.app.noAdmin }
-    $adminLabel = New-Label -Parent $footer -Text $adminText -X 20 -Y 42 -W 196 -H 18 -Size 8 -Color $script:C.Dim -AutoEllipsis $true
-    $sidebar.Controls.Add($footer)
-
-    # Navigation
-    $navDefs = @(
-        @{ Type = 'section'; Text = $script:L.nav.sectionOverview },
-        @{ Type = 'item'; Key = 'dashboard';   Text = $script:L.nav.dashboard;   Icon = 0xE80F },
-        @{ Type = 'section'; Text = $script:L.nav.sectionSettings },
-        @{ Type = 'item'; Key = 'service';     Text = $script:L.nav.service;     Icon = 0xE7E8 },
-        @{ Type = 'item'; Key = 'game';        Text = $script:L.nav.game;        Icon = 0xE7FC },
-        @{ Type = 'item'; Key = 'ipset';       Text = $script:L.nav.ipset;       Icon = 0xE774 },
-        @{ Type = 'item'; Key = 'autoupdate';  Text = $script:L.nav.autoupdate;  Icon = 0xE895 },
-        @{ Type = 'item'; Key = 'ai';          Text = $script:L.nav.ai;          Icon = 0xE945 },
-        @{ Type = 'section'; Text = $script:L.nav.sectionTools },
-        @{ Type = 'item'; Key = 'diagnostics'; Text = $script:L.nav.diagnostics; Icon = 0xE9D9 },
-        @{ Type = 'item'; Key = 'fakes';       Text = $script:L.nav.fakes;       Icon = 0xE8AB },
-        @{ Type = 'item'; Key = 'tests';       Text = $script:L.nav.tests;       Icon = 0xE73E },
-        @{ Type = 'item'; Key = 'log';         Text = $script:L.nav.log;         Icon = 0xE7C3 },
-        @{ Type = 'item'; Key = 'about';       Text = $script:L.nav.about;       Icon = 0xE946 }
-    )
-    $y = 88
-    foreach ($def in $navDefs) {
-        if ($def.Type -eq 'section') {
-            [void](New-Label -Parent $sidebar -Text $def.Text -X 24 -Y ($y + 6) -W 180 -H 16 -Size 7.5 -Style 'Bold' -Color $script:C.Dim)
-            $y += 26
+        if ($info.Template) {
+            $text = [System.IO.File]::ReadAllText($fullPath, [System.Text.Encoding]::UTF8)
+            $text = $text.Replace('{{TROPA_TOKEN}}', $script:Token)
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
         } else {
-            [void](New-NavButton -Parent $sidebar -Key $def.Key -Text $def.Text -IconCode $def.Icon -X 12 -Y $y -W 208 -H 36)
-            $y += 40
+            $bytes = [System.IO.File]::ReadAllBytes($fullPath)
         }
+        $csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        Send-HttpResponse -Stream $Stream -Status 200 -ContentType $info.Type -Body $bytes -ExtraHeaders @{ 'Content-Security-Policy' = $csp }
+    } catch {
+        Write-GuiLog ('Static file error [' + $info.File + ']: ' + $_.Exception.Message)
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes('Internal error')
+        Send-HttpResponse -Stream $Stream -Status 500 -ContentType 'text/plain; charset=utf-8' -Body $bytes
     }
-
-    # Pages host
-    $pagesHostPanel = New-Object System.Windows.Forms.Panel
-    $pagesHostPanel.Dock = [System.Windows.Forms.DockStyle]::Fill
-    $pagesHostPanel.BackColor = $script:C.Bg
-    $main.Controls.Add($pagesHostPanel)
-    $script:Ui.PagesHost = $pagesHostPanel
-    $script:Ui.ToolTip = New-Object System.Windows.Forms.ToolTip
-    $form.PerformLayout()
-
-    # Build all pages
-    [void](Build-DashboardPage)
-    [void](Build-ServicePage)
-    [void](Build-GamePage)
-    [void](Build-IpSetPage)
-    [void](Build-AutoUpdatePage)
-    [void](Build-AiPage)
-    [void](Build-DiagnosticsPage)
-    [void](Build-FakesPage)
-    [void](Build-TestsPage)
-    [void](Build-LogPage)
-    [void](Build-AboutPage)
-
-    # Background task timer
-    $script:TaskTimer = New-Object System.Windows.Forms.Timer
-    $script:TaskTimer.Interval = 200
-    $script:TaskTimer.Add_Tick({ Update-TaskTick })
-
-    $form.Add_Shown({
-        try {
-            Show-Page 'dashboard'
-            Add-Log ($script:L.log.sessionStart -f $script:Version, $script:Root) 'CMD'
-            if ($script:ReadOnlyPreview) { Add-Log $script:L.app.noAdmin 'WARN' }
-        } catch {
-            Add-Log ($script:L.log.exception -f $_.Exception.Message) 'ERR'
+}
+function Handle-Client {
+    param($Client)
+    $stream = $null
+    try {
+        $Client.ReceiveTimeout = 8000
+        $Client.SendTimeout = 15000
+        $stream = $Client.GetStream()
+        $req = Read-HttpRequest -Stream $stream
+        if ($null -eq $req) { return }
+        if ($req.TooLarge) {
+            Send-JsonResponse -Stream $stream -Object @{ ok = $false; code = 413; message = 'Payload too large' } -Status 413
+            return
         }
-    })
-
-    $form.Add_FormClosing({
-        param($s, $e)
-        if ($script:TaskProc -and -not $script:TaskProc.HasExited) {
-            $e.Cancel = $true
-            Show-InfoBox $script:L.common.closeBusy $script:L.app.title 'Warning'
+        $hostHeader = ''
+        if ($req.Headers.ContainsKey('host')) { $hostHeader = [string]$req.Headers['host'] }
+        $allowedHosts = @(('127.0.0.1:{0}' -f $script:Port), ('localhost:{0}' -f $script:Port))
+        if ($allowedHosts -notcontains $hostHeader.ToLowerInvariant()) {
+            Send-JsonResponse -Stream $stream -Object @{ ok = $false; code = 403; message = 'Forbidden' } -Status 403
+            return
         }
-    })
 
-    return $form
+        $path = [string]$req.Path
+        $method = [string]$req.Method
+
+        if ($path -eq '/api' -or $path.StartsWith('/api/')) {
+            $token = ''
+            if ($req.Headers.ContainsKey('x-tropa-token')) { $token = [string]$req.Headers['x-tropa-token'] }
+            if ($token -ne $script:Token) {
+                Send-JsonResponse -Stream $stream -Object @{ ok = $false; code = 403; message = 'Forbidden' } -Status 403
+                return
+            }
+            if ($method -eq 'POST') {
+                $origin = ''
+                if ($req.Headers.ContainsKey('origin')) { $origin = [string]$req.Headers['origin'] }
+                if ($origin) {
+                    $allowedOrigins = @(('http://127.0.0.1:{0}' -f $script:Port), ('http://localhost:{0}' -f $script:Port))
+                    if ($allowedOrigins -notcontains $origin.ToLowerInvariant()) {
+                        Send-JsonResponse -Stream $stream -Object @{ ok = $false; code = 403; message = 'Forbidden' } -Status 403
+                        return
+                    }
+                }
+            }
+            if ($path -eq '/api/bye') {
+                if ($method -ne 'POST') {
+                    Send-JsonResponse -Stream $stream -Object @{ ok = $false; code = 405; message = 'Method not allowed' } -Status 405
+                    return
+                }
+                $script:ByeAt = [DateTime]::UtcNow
+                Send-JsonResponse -Stream $stream -Object @{ ok = $true } -Status 200
+                return
+            }
+
+            $script:LastSeen = [DateTime]::UtcNow
+            $script:ByeAt = $null
+
+            switch ($path) {
+                '/api/strings' {
+                    if ($method -ne 'GET') {
+                        Send-JsonResponse -Stream $stream -Object @{ ok = $false; code = 405; message = 'Method not allowed' } -Status 405
+                        return
+                    }
+                    $rawText = [System.IO.File]::ReadAllText($script:StringsPath, [System.Text.Encoding]::UTF8)
+                    $rawBytes = [System.Text.Encoding]::UTF8.GetBytes($rawText)
+                    Send-HttpResponse -Stream $stream -Status 200 -ContentType 'application/json; charset=utf-8' -Body $rawBytes
+                    return
+                }
+                '/api/bootstrap' {
+                    if ($method -ne 'GET') {
+                        Send-JsonResponse -Stream $stream -Object @{ ok = $false; code = 405; message = 'Method not allowed' } -Status 405
+                        return
+                    }
+                    $boot = [ordered]@{
+                        version = $script:Version
+                        root = $script:Root
+                        isAdmin = (-not $script:ReadOnlyPreview)
+                        readOnly = $script:ReadOnlyPreview
+                    }
+                    Send-JsonResponse -Stream $stream -Object $boot -Status 200
+                    return
+                }
+                '/api/state' {
+                    if ($method -ne 'GET') {
+                        Send-JsonResponse -Stream $stream -Object @{ ok = $false; code = 405; message = 'Method not allowed' } -Status 405
+                        return
+                    }
+                    $state = Get-GuiState
+                    Send-JsonResponse -Stream $stream -Object $state -Status 200
+                    return
+                }
+                '/api/hello' {
+                    if ($method -ne 'POST') {
+                        Send-JsonResponse -Stream $stream -Object @{ ok = $false; code = 405; message = 'Method not allowed' } -Status 405
+                        return
+                    }
+                    Send-JsonResponse -Stream $stream -Object @{ ok = $true } -Status 200
+                    return
+                }
+                '/api/ping' {
+                    if ($method -ne 'POST') {
+                        Send-JsonResponse -Stream $stream -Object @{ ok = $false; code = 405; message = 'Method not allowed' } -Status 405
+                        return
+                    }
+                    Send-JsonResponse -Stream $stream -Object @{ ok = $true } -Status 200
+                    return
+                }
+                '/api/action' {
+                    if ($method -ne 'POST') {
+                        Send-JsonResponse -Stream $stream -Object @{ ok = $false; code = 405; message = 'Method not allowed' } -Status 405
+                        return
+                    }
+                    $action = ''
+                    $params = $null
+                    if ($req.Body -and $req.Body.Trim().Length -gt 0) {
+                        $payload = $null
+                        try {
+                            $payload = ConvertFrom-Json -InputObject $req.Body
+                        } catch {
+                            $bad = [ordered]@{
+                                ok = $false; code = 400; title = $script:L.common.warn; message = $script:L.web.badRequest
+                                level = 'warn'; output = ''; errorText = ''; silent = $false; data = $null
+                            }
+                            Send-JsonResponse -Stream $stream -Object $bad -Status 200
+                            return
+                        }
+                        if ($null -ne $payload) {
+                            $ap = $payload.PSObject.Properties['action']
+                            if ($ap -and $null -ne $ap.Value) { $action = [string]$ap.Value }
+                            $pp = $payload.PSObject.Properties['params']
+                            if ($pp) { $params = $pp.Value }
+                        }
+                    }
+                    $res = Invoke-ApiAction -Action $action -Params $params
+                    Send-JsonResponse -Stream $stream -Object $res -Status 200
+                    return
+                }
+                default {
+                    Send-JsonResponse -Stream $stream -Object @{ ok = $false; code = 404; message = 'Not found' } -Status 404
+                    return
+                }
+            }
+        }
+
+        if ($method -ne 'GET') {
+            Send-JsonResponse -Stream $stream -Object @{ ok = $false; code = 405; message = 'Method not allowed' } -Status 405
+            return
+        }
+        Send-StaticFile -Stream $stream -Path $path
+    } catch {
+        Write-GuiLog ('Request error: ' + $_.Exception.Message)
+        if ($stream) {
+            try {
+                Send-JsonResponse -Stream $stream -Object @{ ok = $false; code = 500; message = 'Internal error' } -Status 500
+            } catch { }
+        }
+    } finally {
+        try { $Client.Close() } catch { }
+    }
 }
 
 # ---------------------------------------------------------------------------
-# Entry point
+# Startup and server loop
 # ---------------------------------------------------------------------------
 
-[System.Windows.Forms.Application]::EnableVisualStyles()
-[System.Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false)
+$script:Token = New-SessionToken
+$listenPort = 0
+if ($env:TROPA_GUI_PORT) {
+    [void][int]::TryParse($env:TROPA_GUI_PORT, [ref]$listenPort)
+}
+if ($listenPort -lt 1 -or $listenPort -gt 65535) { $listenPort = 0 }
+
+$listener = $null
 try {
-    $mainForm = Build-MainWindow
-    [System.Windows.Forms.Application]::Run($mainForm)
+    $listener = New-Object System.Net.Sockets.TcpListener -ArgumentList ([System.Net.IPAddress]::Loopback), $listenPort
+    $listener.Start()
+    $script:Port = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
 } catch {
-    $ex = $_.Exception
-    $msg = $ex.Message
-    $stack = ''
-    try { $stack = [string]$_.ScriptStackTrace } catch { }
-    $logPath = ''
-    try {
-        $logPath = Join-Path $env:TEMP 'tropa-gui-error.log'
-        $body = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + "`r`n" + $ex.ToString() + "`r`n" + $stack + "`r`n"
-        [System.IO.File]::WriteAllText($logPath, $body, (New-Object System.Text.UTF8Encoding($false)))
-    } catch { }
-    try {
-        $text = ($script:L.log.exception -f $msg)
-        if ($logPath) { $text = $text + [Environment]::NewLine + [Environment]::NewLine + $logPath }
-        [System.Windows.Forms.MessageBox]::Show($text, $script:L.common.errorTitle,
-            [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
-    } catch { }
+    Write-GuiLog ('Failed to start listener: ' + $_.Exception.Message)
     exit 1
 }
-exit 0
 
-# === EOF ===
+$url = 'http://127.0.0.1:{0}/' -f $script:Port
+Write-GuiLog ('Started on ' + $url + ' readOnly=' + $script:ReadOnlyPreview)
+
+if ($env:TROPA_GUI_NO_BROWSER -ne '1') {
+    $browserErr = Start-DetachedProcess -FileName $url
+    if ($browserErr) {
+        Write-GuiLog ('Browser launch failed: ' + $browserErr)
+        $explorerErr = Start-DetachedProcess -FileName 'explorer.exe' -Arguments $url
+        if ($explorerErr) { Write-GuiLog ('Explorer fallback failed: ' + $explorerErr) }
+    }
+}
+
+$script:LastSeen = [DateTime]::UtcNow
+try {
+    while (-not $script:StopRequested) {
+        if ($listener.Pending()) {
+            try {
+                $client = $listener.AcceptTcpClient()
+                Handle-Client -Client $client
+            } catch {
+                Write-GuiLog ('Accept error: ' + $_.Exception.Message)
+            }
+            continue
+        }
+        $now = [DateTime]::UtcNow
+        if ($null -ne $script:ByeAt -and ($now - $script:ByeAt).TotalSeconds -gt 5) { break }
+        if (($now - $script:LastSeen).TotalMinutes -gt 30) { break }
+        Start-Sleep -Milliseconds 15
+    }
+} catch {
+    Write-GuiLog ('Server loop error: ' + $_.Exception.Message)
+} finally {
+    try { $listener.Stop() } catch { }
+    Write-GuiLog 'Server stopped'
+}
+

@@ -29,5 +29,5 @@ exit /b
 
 :launch
 if exist "%~dp0utils\tropa-gui-actions.bat" call "%~dp0utils\tropa-gui-actions.bat" load_user_lists
-start "" powershell -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "%~dp0utils\tropa-gui.ps1"
+start "" powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0utils\tropa-gui.ps1"
 exit /b
