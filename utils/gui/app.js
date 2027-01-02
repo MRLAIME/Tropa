@@ -371,7 +371,6 @@
     });
     var meta = ROUTES.filter(function (r) { return r.id === T.page; })[0];
     if (meta && T.L) {
-      setText($('#crumbPage'), T.L.nav[meta.key]);
       document.title = T.L.app.title + ' — ' + T.L.nav[meta.key];
     }
   }
@@ -401,9 +400,6 @@
       if (window.console && console.error) console.error(e);
     }
     root.innerHTML = html;
-    root.style.animation = 'none';
-    void root.offsetWidth;
-    root.style.animation = '';
     if (page.mount) {
       try { page.mount(root); } catch (e) {
         if (window.console && console.error) console.error(e);
@@ -722,7 +718,6 @@
     setText($('#brandTagline'), L.app.tagline);
     setText($('#versionChip'), fmt(L.app.version, T.boot.version));
     setText($('#localBadgeText'), L.web.localBadge);
-    setText($('#localStatus'), L.web.localBadge);
 
     var admin = $('#adminBadge');
     if (admin) {

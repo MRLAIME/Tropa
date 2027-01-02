@@ -42,22 +42,23 @@
   TP.dashboard = {
     enter: function () {},
     render: function () {
-      var L = gL(), S = gS(), T = gT();
+      var L = gL(), S = gS();
       var svc = S.service;
       var game = S.game;
       var ip = S.ipset;
       var up = S.autoupdate;
       var ai = S.ai;
+      var b = busy();
 
-      var orbKind = svc.statusKind === 'ok' ? '' : svc.statusKind === 'warn' ? ' warn' : svc.statusKind === 'error' ? ' error' : ' muted';
+      var bandKind = svc.statusKind === 'ok' ? 'ok' : svc.statusKind === 'warn' ? 'warn' : svc.statusKind === 'error' ? 'error' : 'muted';
       var procText = svc.winwsCount > 0 ? (svc.winwsCount + ' · ' + L.common.runningShort) : L.common.notRunningShort;
       var heroButtons = '';
       if (svc.installed) {
         if (svc.status === 'Running') {
-          heroButtons += '<button type="button" class="btn btn-secondary" data-hero="restart"' + dis(busy()) + '>' + icon('i-restart') + esc(L.service.restartButton) + '</button>';
-          heroButtons += '<button type="button" class="btn btn-secondary" data-hero="stop"' + dis(busy()) + '>' + icon('i-stop') + esc(L.service.stopButton) + '</button>';
+          heroButtons += '<button type="button" class="btn btn-secondary" data-hero="restart"' + dis(b) + '>' + icon('i-restart') + esc(L.service.restartButton) + '</button>';
+          heroButtons += '<button type="button" class="btn btn-secondary" data-hero="stop"' + dis(b) + '>' + icon('i-stop') + esc(L.service.stopButton) + '</button>';
         } else {
-          heroButtons += '<button type="button" class="btn btn-primary" data-hero="start"' + dis(busy()) + '>' + icon('i-play') + esc(L.service.startButton) + '</button>';
+          heroButtons += '<button type="button" class="btn btn-primary" data-hero="start"' + dis(b) + '>' + icon('i-play') + esc(L.service.startButton) + '</button>';
         }
       }
       heroButtons += '<button type="button" class="btn btn-secondary" data-hero="open">' + icon('i-arrow-right') + esc(L.nav.service) + '</button>';
@@ -65,93 +66,83 @@
       var versionMetric = esc(up.local);
       if (up.latest && up.latest !== up.local) versionMetric += ' → ' + esc(up.latest);
 
-      var hero =
-        '<section class="panel hero">' +
-          '<div class="hero-main">' +
-            '<div class="hero-status">' +
-              '<div class="hero-orb' + orbKind + '">' + icon('i-shield') + '</div>' +
-              '<div class="hero-info">' +
-                '<div class="hero-eyebrow">' + esc(L.dashboard.serviceTitle) + '</div>' +
-                '<div class="hero-state"><span class="hero-state-text">' + esc(svc.installed ? svc.statusLabel : L.common.notInstalled) + '</span></div>' +
-                '<div class="hero-strategy">' + esc(L.dashboard.strategyLabel) + ': <strong>' + esc(svc.strategy || L.service.noStrategy) + '</strong></div>' +
+      var band =
+        '<section class="status-band status-' + bandKind + '">' +
+          '<div class="status-main">' +
+            '<div class="status-head">' +
+              '<span class="status-icon">' + icon('i-shield') + '</span>' +
+              '<div class="status-heading">' +
+                '<div class="status-label">' + esc(L.dashboard.serviceTitle) + '</div>' +
+                '<div class="status-state">' + esc(svc.installed ? svc.statusLabel : L.common.notInstalled) + '</div>' +
               '</div>' +
             '</div>' +
-            '<div class="hero-actions">' + heroButtons + '</div>' +
+            '<div class="status-strategy">' + esc(L.dashboard.strategyLabel) + ': <strong>' + esc(svc.strategy || L.service.noStrategy) + '</strong></div>' +
+            '<div class="btn-row status-actions">' + heroButtons + '</div>' +
           '</div>' +
-          '<div class="hero-side">' +
-            '<div class="hero-metric"><div class="hero-metric-label">' + esc(L.dashboard.processLabel) + '</div><div class="hero-metric-value">' + esc(procText) + '</div></div>' +
-            '<div class="hero-metric"><div class="hero-metric-label">' + esc(L.service.windivertLabel) + '</div><div class="hero-metric-value">' + esc(svc.winDivertStatusLabel) + '</div></div>' +
-            '<div class="hero-metric"><div class="hero-metric-label">' + esc(L.service.startTypeLabel) + '</div><div class="hero-metric-value">' + esc(svc.startTypeLabel) + '</div></div>' +
-            '<div class="hero-metric"><div class="hero-metric-label">' + esc(L.dashboard.versionLabel) + '</div><div class="hero-metric-value">' + versionMetric + '</div></div>' +
-          '</div>' +
+          '<dl class="facts">' +
+            '<div class="fact"><dt>' + esc(L.dashboard.processLabel) + '</dt><dd>' + esc(procText) + '</dd></div>' +
+            '<div class="fact"><dt>' + esc(L.service.windivertLabel) + '</dt><dd>' + esc(svc.winDivertStatusLabel) + '</dd></div>' +
+            '<div class="fact"><dt>' + esc(L.service.startTypeLabel) + '</dt><dd>' + esc(svc.startTypeLabel) + '</dd></div>' +
+            '<div class="fact"><dt>' + esc(L.dashboard.versionLabel) + '</dt><dd>' + versionMetric + '</dd></div>' +
+          '</dl>' +
         '</section>';
 
-      var gameKind = game.mode === 'disabled' ? 'muted' : 'ok';
-      var gameCard = panel('',
-        '<div class="stat-top"><div class="stat-title">' + icon('i-game') + esc(L.dashboard.gameTitle) + '</div>' + pill(gameKind, gU().modeLabel(game.mode)) + '</div>' +
-        '<div class="stat-body">' +
-          '<div class="stat-line">' + esc(L.dashboard.tcpShort) + ': <strong>' + esc(game.tcp) + '</strong></div>' +
-          '<div class="stat-line">' + esc(L.dashboard.udpShort) + ': <strong>' + esc(game.udp) + '</strong></div>' +
-        '</div>' +
-        '<div class="stat-foot"><span></span><button type="button" class="stat-open" data-goto="game">' + esc(L.dashboard.open) + '</button></div>',
-        'stat-card'
-      );
+      function part(label, valueHtml) {
+        return '<span class="detail-part"><span class="detail-label">' + esc(label) + ':</span> <strong>' + valueHtml + '</strong></span>';
+      }
+      function compRow(iconName, name, kind, statusText, detailHtml, target) {
+        return '<div class="component-row">' +
+          '<div class="component-name">' + icon(iconName) + '<span>' + esc(name) + '</span></div>' +
+          '<div class="component-state">' + pill(kind, statusText) + '</div>' +
+          '<div class="component-detail">' + detailHtml + '</div>' +
+          '<button type="button" class="link-btn component-open" data-goto="' + target + '">' + esc(L.dashboard.open) + '</button>' +
+        '</div>';
+      }
 
-      var ipKind = ip.mode === 'loaded' ? 'ok' : 'info';
-      var ipLines = ip.exists
-        ? (esc(L.dashboard.linesLabel) + ': <strong>' + esc(String(ip.lineCount)) + '</strong>')
-        : '<strong>' + esc(L.ipset.noFile) + '</strong>';
-      var ipCard = panel('',
-        '<div class="stat-top"><div class="stat-title">' + icon('i-ipset') + esc(L.dashboard.ipsetTitle) + '</div>' + pill(ipKind, ip.mode) + '</div>' +
-        '<div class="stat-body">' +
-          '<div class="stat-line">' + ipLines + '</div>' +
-          '<div class="stat-line">' + esc(L.ipset.backupLabel) + ': <strong>' + esc(ip.hasBackup ? (L.common.presentF + (ip.backupTime ? ' · ' + ip.backupTime : '')) : L.common.absentF) + '</strong></div>' +
-        '</div>' +
-        '<div class="stat-foot"><span></span><button type="button" class="stat-open" data-goto="ipset">' + esc(L.dashboard.open) + '</button></div>',
-        'stat-card'
-      );
+      var gameDetails =
+        part(L.dashboard.tcpShort, esc(game.tcp)) +
+        part(L.dashboard.udpShort, esc(game.udp));
+      var gameRow = compRow('i-game', L.dashboard.gameTitle, game.mode === 'disabled' ? 'muted' : 'ok', gU().modeLabel(game.mode), gameDetails, 'game');
 
-      var updKind = up.flag ? 'ok' : 'muted';
+      var ipDetails = ip.exists
+        ? part(L.dashboard.linesLabel, esc(String(ip.lineCount))) +
+          part(L.ipset.backupLabel, esc(ip.hasBackup ? (L.common.presentF + (ip.backupTime ? ' · ' + ip.backupTime : '')) : L.common.absentF))
+        : part(L.dashboard.linesLabel, esc(L.ipset.noFile));
+      var ipRow = compRow('i-ipset', L.dashboard.ipsetTitle, ip.mode === 'loaded' ? 'ok' : 'info', ip.mode, ipDetails, 'ipset');
+
       var taskStr = up.task ? L.dashboard.taskPresent : L.dashboard.taskAbsent;
       var lastStr = up.lastResult || L.autoupdate.noState;
       if (up.lastCheck) lastStr += ' · ' + up.lastCheck;
-      var updCard = panel('',
-        '<div class="stat-top"><div class="stat-title">' + icon('i-update') + esc(L.dashboard.updTitle) + '</div>' + pill(updKind, up.flag ? L.common.enabledF : L.common.disabledF) + '</div>' +
-        '<div class="stat-body">' +
-          '<div class="stat-line">' + esc(L.dashboard.versionLabel) + ': <strong>' + esc(up.local) + '</strong></div>' +
-          '<div class="stat-line">' + esc(L.dashboard.taskLabel) + ': <strong>' + esc(taskStr) + '</strong></div>' +
-          '<div class="stat-line">' + esc(L.dashboard.lastLabel) + ': <strong>' + esc(lastStr) + '</strong></div>' +
-        '</div>' +
-        '<div class="stat-foot"><span></span><button type="button" class="stat-open" data-goto="autoupdate">' + esc(L.dashboard.open) + '</button></div>',
-        'stat-card'
-      );
+      var updDetails =
+        part(L.dashboard.versionLabel, esc(up.local) + (up.latest && up.latest !== up.local ? ' → ' + esc(up.latest) : '')) +
+        part(L.dashboard.taskLabel, esc(taskStr)) +
+        part(L.dashboard.lastLabel, esc(lastStr));
+      var updRow = compRow('i-update', L.dashboard.updTitle, up.flag ? 'ok' : 'muted', up.flag ? L.common.enabledF : L.common.disabledF, updDetails, 'autoupdate');
 
       var aiActive = ai.key && ai.key !== 'disabled';
-      var aiCard = panel('',
-        '<div class="stat-top"><div class="stat-title">' + icon('i-ai') + esc(L.dashboard.aiTitle) + '</div>' + pill(aiActive ? 'ok' : 'muted', aiActive ? L.ai.activeBadge : L.common.disabledF) + '</div>' +
-        '<div class="stat-body">' +
-          '<div class="stat-main">' + esc(aiActive ? ai.label : L.common.disabledF) + '</div>' +
-          '<div class="stat-line">' + esc(L.dashboard.hostsBlockLabel) + ': <strong>' + esc(ai.hostsBlock ? L.common.present : L.common.absent) + '</strong></div>' +
-          '<div class="stat-line">' + esc(L.ai.nrptRules) + ': <strong>' + esc(ai.rules < 0 ? L.ai.unknownCount : String(ai.rules)) + '</strong> · ' +
-            esc(L.ai.dohEntries) + ': <strong>' + esc(ai.doh < 0 ? L.ai.unknownCount : String(ai.doh)) + '</strong></div>' +
-        '</div>' +
-        '<div class="stat-foot"><span></span><button type="button" class="stat-open" data-goto="ai">' + esc(L.dashboard.open) + '</button></div>',
-        'stat-card'
-      );
+      var aiDetails = '';
+      if (aiActive) aiDetails += part(L.ai.activeVariant, esc(ai.label));
+      aiDetails += part(L.dashboard.hostsBlockLabel, esc(ai.hostsBlock ? L.common.present : L.common.absent));
+      aiDetails += part(L.ai.nrptRules, esc(ai.rules < 0 ? L.ai.unknownCount : String(ai.rules)));
+      aiDetails += part(L.ai.dohEntries, esc(ai.doh < 0 ? L.ai.unknownCount : String(ai.doh)));
+      var aiRow = compRow('i-ai', L.dashboard.aiTitle, aiActive ? 'ok' : 'muted', aiActive ? L.ai.activeBadge : L.common.disabledF, aiDetails, 'ai');
 
-      var cards = '<div class="grid grid-2">' + gameCard + ipCard + updCard + aiCard + '</div>';
+      var componentsPanel = panel(
+        phead(L.dashboard.componentsTitle) +
+        '<div class="component-list">' + gameRow + ipRow + updRow + aiRow + '</div>'
+      );
 
       var quickButtons = [
         { q: 'install', icon: 'i-download', text: L.dashboard.quickInstall },
         { q: 'diag', icon: 'i-diag', text: L.dashboard.quickDiag },
         { q: 'check', icon: 'i-update', text: L.dashboard.quickCheckUpdates },
         { q: 'tests', icon: 'i-tests', text: L.dashboard.quickTests },
-        { q: 'console', icon: 'i-console', text: L.dashboard.quickConsole, copper: true }
+        { q: 'console', icon: 'i-console', text: L.dashboard.quickConsole }
       ];
-      var qHtml = '<div class="quick-grid" id="quickGrid">';
-      quickButtons.forEach(function (b) {
-        qHtml += '<button type="button" class="quick-btn' + (b.copper ? ' copper' : '') + '" data-quick="' + b.q + '"' + dis(busy()) + '>' +
-          icon(b.icon) + '<span>' + esc(b.text) + '</span></button>';
+      var qHtml = '<div class="btn-row" id="quickGrid">';
+      quickButtons.forEach(function (bt) {
+        qHtml += '<button type="button" class="btn btn-secondary" data-quick="' + bt.q + '"' + dis(b) + '>' +
+          icon(bt.icon) + '<span>' + esc(bt.text) + '</span></button>';
       });
       qHtml += '</div>';
       var quickPanel = panel(phead(L.dashboard.quickTitle, L.dashboard.quickSubtitle) + qHtml);
@@ -162,7 +153,7 @@
       );
 
       return head(L.dashboard.title, L.dashboard.subtitle) +
-        '<div class="stack">' + hero + cards + quickPanel + infoPanel + '</div>';
+        '<div class="stack">' + band + componentsPanel + quickPanel + infoPanel + '</div>';
     },
     mount: function (root) {
       var L = gL();
@@ -511,15 +502,11 @@
         '<div class="btn-row" id="ipsetUpdateRow"><button type="button" class="btn btn-primary" id="ipsetUpdate"' + dis(b) + '>' + icon('i-download') + esc(L.ipset.updateButton) + '</button></div>'
       );
 
-      var descPanel = panel(
-        phead(L.ipset.descTitle) +
-        '<div class="panel-text muted">' + esc(L.ipset.descLoaded) + '\n' + esc(L.ipset.descNone) + '\n' + esc(L.ipset.descAny) + '</div>'
-      );
-
       return head(L.ipset.title, L.ipset.subtitle) +
         '<div class="stack">' +
-          '<div class="grid grid-2">' + currentPanel + descPanel + '</div>' +
-          switchPanel + updatePanel +
+          currentPanel +
+          switchPanel +
+          updatePanel +
         '</div>';
     },
     mount: function (root) {
@@ -685,14 +672,20 @@
         '</div>';
 
       var variantsPanel = panel(phead(L.ai.variantsTitle, L.ai.variantsHint) + variantsBody);
-      var notesPanel = panel('<h2 class="panel-title">' + esc(L.ai.notesTitle) + '</h2><div class="panel-text" id="aiNotes">' + esc(L.ai.notesText) + '</div>');
+      var infoPanel = panel(
+        phead(L.ai.descTitle) +
+        '<div class="panel-text">' + esc(L.ai.descText) + '</div>' +
+        '<div class="panel-note">' +
+          '<h3 class="subhead">' + esc(L.ai.notesTitle) + '</h3>' +
+          '<div class="panel-text" id="aiNotes">' + esc(L.ai.notesText) + '</div>' +
+        '</div>'
+      );
 
       return head(L.ai.title, L.ai.subtitle) +
         '<div class="stack">' +
           currentPanel +
           variantsPanel +
-          '<div class="panel">' + phead(L.ai.descTitle) + '<div class="panel-text">' + esc(L.ai.descText) + '</div></div>' +
-          notesPanel +
+          infoPanel +
         '</div>';
     },
     mount: function (root) {

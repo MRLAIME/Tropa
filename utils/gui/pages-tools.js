@@ -352,7 +352,7 @@
         });
         body += '</div>';
       }
-      return head(L.log.title, L.log.subtitle) + panel(phead(L.log.title, null, actions) + body);
+      return head(L.log.title, L.log.subtitle, actions) + '<section class="panel">' + body + '</section>';
     },
     mount: function (root) {
       var L = gL(), T = gT();
@@ -402,9 +402,10 @@
               '<button type="button" class="btn btn-secondary" id="aboutGithub"' + dis(b) + '>' + icon('i-repo') + esc(L.about.openGithub) + '</button>' +
               '<button type="button" class="btn btn-copper" id="aboutConsole"' + dis(b) + '>' + icon('i-console') + esc(L.about.console) + '</button>' +
             '</div>' +
-            '<div class="chips">' +
-              pill('info', 'MIT') +
-              '<span class="pill pill-muted">' + esc(T.boot && T.boot.readOnly ? L.web.readOnlyBadge : L.web.adminBadge) + '</span>' +
+            '<div class="about-meta">' +
+              '<span>MIT</span>' +
+              '<span class="meta-sep" aria-hidden="true">·</span>' +
+              '<span>' + esc(T.boot && T.boot.readOnly ? L.web.readOnlyBadge : L.web.adminBadge) + '</span>' +
             '</div>' +
           '</div>' +
         '</div>';
